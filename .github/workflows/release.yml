@@ -34,7 +34,11 @@ jobs:
       - name: Install the ESP8266 core
         run: |
           arduino-cli core update-index --additional-urls "$ESP8266_INDEX"
-          arduino-cli core install esp8266:esp8266@3.1.2 --additional-urls "$ESP8266_INDEX"
+          for i in 1 2 3 4; do
+            arduino-cli core install esp8266:esp8266@3.1.2 --additional-urls "$ESP8266_INDEX" && exit 0
+            echo "Install failed (try $i), retrying in 20 s"; sleep 20
+          done
+          exit 1
 
       - name: Compile
         run: |
