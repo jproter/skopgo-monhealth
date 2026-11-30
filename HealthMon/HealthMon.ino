@@ -1,0 +1,105 @@
+// SkopGO HealthMon: a NodeMCU (ESP8266) + MAX7219 8x8 red LED matrix that shows whether the monitored devices are fine.
+//
+//   every device answers OK                -> small smiley, steady
+//   some device answers ALARM, none down   -> small bell, flashing 2 s on / 0.5 s off
+//   some device doesn't answer             -> exclamation mark, flashing 2 s on / 0.5 s off
+//
+// The top-right LED lights while a check runs and for 0.3 s after it.
+// Press Flash in the first 3 s after power-up (while the top-right LED is lit) to open the setup portal.
+// Wiring and setup: README.md.
+
+#include <ESP8266WiFi.h>
+#include <LittleFS.h>
+#include "app.h"
+
+static const uint8_t  PIN_FLASH       = D3;      // the NodeMCU's Flash button (GPIO0), active LOW
+static const uint32_t SETUP_WINDOW_MS = 3000;
+static const uint32_t FLASH_ON_MS     = 2000;
+static const uint32_t FLASH_OFF_MS    = 500;
+static const uint32_t CHECK_LED_MS    = 300;
+
+static Status   status        = ST_UNKNOWN;
+static uint32_t statusSince   = 0;     // the flash starts "on" when the status changes
+static uint32_t lastCheckAt   = 0;
+static bool     checkedOnce   = false;
+static bool     checking      = false;
+static uint32_t checkLedUntil = 0;
+
+static void render() {
+  uint32_t now = millis();
+  uint8_t frame[8] = {0};
+  const uint8_t* shape = nullptr;
+  bool flashes = false;
+  switch (status) {
+    case ST_OK:    shape = SMILEY; break;
+    case ST_ALARM: shape = BELL; flashes = true; break;
+    case ST_DOWN:  shape = EXCLAMATION; flashes = true; break;
+    default:       break;                         // nothing monitored yet: only the check LED
+  }
+  bool visible = shape != nullptr;
+  if (visible && flashes) visible = (now - statusSince) % (FLASH_ON_MS + FLASH_OFF_MS) < FLASH_ON_MS;
+  if (visible) memcpy(frame, shape, 8);
+  if (checking || (int32_t)(checkLedUntil - now) > 0) frame[0] |= 0x01;   // top-right LED
+  displayShow(frame);
+}
+
+static void runCheck() {
+  checking = true;
+  render();
+  Status worst = ST_UNKNOWN;
+  for (uint8_t i = 0; i < MAX_DEVICES; i++) {
+    const Device& d = cfg.dev[i];
+    if (!d.enabled || d.url.isEmpty()) continue;
+    String detail;
+    Status s = checkDevice(d, detail);
+    Serial.printf("check: %s -> %s (%s)\n", d.name.c_str(), statusName(s), detail.c_str());
+    if (s == ST_DOWN) worst = ST_DOWN;
+    else if (s == ST_ALARM && worst != ST_DOWN) worst = ST_ALARM;
+    else if (s == ST_OK && worst == ST_UNKNOWN) worst = ST_OK;
+    render();                                     // keep the flash going between devices
+  }
+  checking = false;
+  uint32_t now = millis();
+  lastCheckAt = now;
+  checkedOnce = true;
+  checkLedUntil = now + CHECK_LED_MS;
+  if (worst != status) {
+    status = worst;
+    statusSince = now;
+  }
+}
+
+void setup() {
+  Serial.begin(115200);
+  Serial.println("\nSkopGO HealthMon " FW_VERSION);
+  LittleFS.begin();
+  bool saved = settingsLoad();
+  displayInit(cfg.brightness);
+  displayShow(CORNER);                            // the setup window (and the orientation check)
+  pinMode(PIN_FLASH, INPUT_PULLUP);
+
+  bool wantSetup = !saved || cfg.wifiSsid.isEmpty();
+  uint32_t t0 = millis();
+  while (!wantSetup && millis() - t0 < SETUP_WINDOW_MS) {
+    if (digitalRead(PIN_FLASH) == LOW) wantSetup = true;
+    delay(10);
+  }
+  if (wantSetup) portalRun();                     // never returns
+
+  WiFi.persistent(false);
+  WiFi.mode(WIFI_STA);
+  WiFi.hostname("skopgo-healthmon");
+  WiFi.setAutoReconnect(true);
+  WiFi.begin(cfg.wifiSsid.c_str(), cfg.wifiPass.c_str());
+  timeSetup();
+  t0 = millis();
+  while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000) delay(100);
+  Serial.printf("Wi-Fi: %s\n", WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString().c_str() : "not connected yet");
+}
+
+void loop() {
+  if (!checkedOnce || millis() - lastCheckAt >= cfg.checkEverySec * 1000UL) runCheck();
+  updateLoop();
+  render();
+  delay(20);
+}

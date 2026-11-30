@@ -1,0 +1,59 @@
+// Shared declarations for the HealthMon modules.
+#pragma once
+#include <Arduino.h>
+#include "version.h"
+
+#define UPDATE_REPO   "jproter/skopgo-monhealth"   // GitHub repository whose releases carry HealthMon.bin
+#define UPDATE_ASSET  "HealthMon.bin"
+
+// ---------------------------------------------------------------- settings (settings.cpp)
+const uint8_t MAX_DEVICES = 10;
+
+struct Device {
+  bool   enabled = false;
+  String name;
+  String url;
+};
+
+struct Settings {
+  String   wifiSsid, wifiPass;          // the router the NodeMCU joins
+  String   apSsid, apPass;              // the setup hotspot (Flash button at power-up)
+  Device   dev[MAX_DEVICES];
+  uint8_t  brightness = 4;              // 0..15
+  uint16_t checkEverySec = 15;
+  bool     autoUpdate = true;
+  uint8_t  updateHour = 3;              // local hour of the daily update check
+  String   tz;                          // POSIX TZ string
+};
+
+extern Settings cfg;
+void settingsDefaults();
+bool settingsLoad();
+bool settingsSave();
+
+struct TzOption { const char* label; const char* posix; };
+extern const TzOption TZ_OPTIONS[];
+extern const uint8_t TZ_COUNT;
+
+// ---------------------------------------------------------------- display (display.cpp)
+enum Status { ST_UNKNOWN, ST_OK, ST_ALARM, ST_DOWN };
+
+void displayInit(uint8_t brightness);
+void displaySetBrightness(uint8_t brightness);
+void displayShow(const uint8_t frame[8]);          // row 0 = top, bit 7 = left column
+
+extern const uint8_t SMILEY[8], EXCLAMATION[8], BELL[8], WIFI_ICON[8], ARROW_DOWN[8], CORNER[8];
+
+// ---------------------------------------------------------------- monitoring (monitor.cpp)
+Status checkDevice(const Device& d, String& detail);
+const char* statusName(Status s);
+
+// ---------------------------------------------------------------- updates (updater.cpp)
+void   timeSetup();                    // NTP + time zone, for the scheduled update
+void   updateLoop();                   // call often: runs the daily check at cfg.updateHour
+String updateNow();                    // check GitHub; install and restart if newer. Returns what happened.
+String updateLastResult();
+String localTimeText();
+
+// ---------------------------------------------------------------- setup portal (portal.cpp)
+void portalRun();                      // never returns
