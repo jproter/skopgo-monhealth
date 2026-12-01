@@ -18,6 +18,13 @@ enum CheckKind : uint8_t {
 const uint8_t CK_COUNT = 3;
 const char* checkKindName(uint8_t k);
 
+// How the MAX7219 module is connected (display.cpp). Changing it needs a restart.
+enum Wiring : uint8_t {
+  WIRING_SOLDERED = 0,   // D1 mini soldered straight onto the module's input pins: DIN D4, CS D3, CLK D2
+  WIRING_WIRED    = 1,   // wires, e.g. a NodeMCU on a breadboard: DIN D7, CS D6, CLK D5, and the Flash button on D3
+};
+const char* wiringName(uint8_t w);
+
 struct Device {
   bool     enabled = false;
   uint8_t  kind = CK_TEXT;
@@ -27,8 +34,8 @@ struct Device {
 };
 
 struct Settings {
-  String   wifiSsid, wifiPass;          // the router the NodeMCU joins
-  String   apSsid, apPass;              // the setup hotspot (Flash button at power-up)
+  String   wifiSsid, wifiPass;          // the router the board joins
+  String   apSsid, apPass;              // the setup hotspot
   Device   dev[MAX_DEVICES];
   uint8_t  brightness = 4;              // 0..15
   int16_t  rotation = 0;                // image rotation in degrees: 0, 90, 180 or -90 (clockwise is positive)
@@ -36,12 +43,18 @@ struct Settings {
   bool     autoUpdate = true;
   uint8_t  updateHour = 3;              // local hour of the daily update check
   String   tz;                          // POSIX TZ string
+  uint8_t  wiring = WIRING_SOLDERED;
+  String   webSalt, webHash;            // the settings page's password; no hash = none yet (the first sign-in sets one)
 };
 
 extern Settings cfg;
 void settingsDefaults();
 bool settingsLoad();
 bool settingsSave();
+void setWebPassword(const String& pass);   // empty = none
+bool webPasswordOk(const String& pass);    // with no password yet, only an empty one matches
+void factoryReset();                       // erase every setting, blink the display, restart. Never returns.
+String boardTag();                         // the chip ID as 6 hex digits, as in the hotspot's name
 
 struct TzOption { const char* label; const char* posix; };
 extern const TzOption TZ_OPTIONS[];
@@ -50,19 +63,23 @@ extern const uint8_t TZ_COUNT;
 // ---------------------------------------------------------------- display (display.cpp)
 enum Status { ST_UNKNOWN, ST_OK, ST_ALARM, ST_DOWN };
 
-void displayInit(uint8_t brightness);
+void displayInit(uint8_t brightness, uint8_t wiring);
 void displaySetBrightness(uint8_t brightness);
 void displaySetRotation(int16_t degrees);         // 0, 90, 180 or -90; redraws what is shown
 int16_t rotationDegrees(long degrees);             // any angle -> the nearest of 0, 90, 180, -90
 void displayShow(const uint8_t frame[8]);          // row 0 = top, bit 7 = left column
+void displayGlyph(char c);                         // one digit in the middle, with the top-right LED lit
+void displayAll(bool on);                          // every LED on or off
 void displayScroll(const String& text);            // scroll digits and dots once, right to left
 bool displayScrolling();                           // true (and draws the next frame) while a scroll runs
 
 extern const uint8_t SMILEY[8], EXCLAMATION[8], BELL[8], BELL_RAYS[8], WIFI_ICON[8], ARROW_DOWN[8], CORNER[8];
 
-// ---------------------------------------------------------------- monitoring (monitor.cpp)
+// ---------------------------------------------------------------- monitoring (monitor.cpp, HealthMon.ino)
 Status checkDevice(const Device& d, String& detail);
 const char* statusName(Status s);
+void runCheck();                       // ask every monitored device now and show the result
+void requestCheck();                   // run a check at the next turn of the main loop
 
 // ---------------------------------------------------------------- updates (updater.cpp)
 void   timeSetup();                    // NTP + time zone, for the scheduled update
@@ -72,13 +89,22 @@ String updateLastResult();
 String localTimeText();
 
 // ---------------------------------------------------------------- settings page (portal.cpp)
-void portalRun();                      // the setup hotspot; never returns
-void webBegin(bool setupHotspot);      // serve the page (on the router network: login admin + hotspot password)
+enum PortalReason : uint8_t {
+  PORTAL_ASKED,                        // RST twice, Flash at start-up, or the serial menu
+  PORTAL_NO_WIFI,                      // no network saved, or it can't be joined: back to monitoring once it can
+};
+void portalRun(PortalReason why);      // the setup hotspot; never returns
+void webBegin(bool setupHotspot);      // serve the page (it always asks for the page's password)
 void webPoll();                        // call often
 
-// ---------------------------------------------------------------- Flash button after start-up (HealthMon.ino)
-void buttonBegin();
-void buttonPoll();                     // a 0.5-2 s press scrolls the board's IP address
+// ---------------------------------------------------------------- buttons (button.cpp)
+uint8_t rstBegin();                    // first thing at start-up: RST presses in a row that led here (0 = none)
+void    rstWindowOver();               // the start-up window is over: the next RST press starts a new count
+int8_t  rstHoldVerdict();              // 1 = RST was held 10-20 s, 0 = not, -1 = no internet time yet, -2 = can't tell
+bool    flashDown();                   // the Flash button is held now (wired NodeMCU only)
+void    buttonBegin();                 // from now on, short Flash presses show the IP address (wired NodeMCU only)
+void    buttonPoll();                  // call often
+void    showIp();                      // scroll the board's address once
 
 // ---------------------------------------------------------------- serial console (console.cpp)
 void consoleBegin();

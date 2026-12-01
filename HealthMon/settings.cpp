@@ -1,6 +1,10 @@
 // Settings kept in LittleFS (/settings.txt), one "key=value" per line.
 // Devices: devN=<1|0>|<kind 0-2>|<slow ms>|<name>|<url>  (1.2 and older: devN=<1|0>|<name>|<url>, read as OK/ALARM text).
+//
+// Files written before 2.0 have no "wiring" line (those boards are wired) and no page password (their page asked for
+// the hotspot password, so that becomes the page's password).
 #include <LittleFS.h>
+#include <bearssl/bearssl.h>
 #include "app.h"
 
 Settings cfg;
@@ -18,6 +22,16 @@ const uint8_t TZ_COUNT = sizeof(TZ_OPTIONS) / sizeof(TZ_OPTIONS[0]);
 
 static const char* FILE_NAME = "/settings.txt";
 
+const char* wiringName(uint8_t w) {
+  return w == WIRING_WIRED ? "wired (DIN D7, CS D6, CLK D5, Flash on D3)" : "D1 mini soldered (DIN D4, CS D3, CLK D2)";
+}
+
+String boardTag() {
+  char tag[7];
+  snprintf(tag, sizeof(tag), "%06X", ESP.getChipId());
+  return tag;
+}
+
 static String clean(String s, bool noBar = false) {
   s.replace("\r", "");
   s.replace("\n", "");
@@ -26,11 +40,54 @@ static String clean(String s, bool noBar = false) {
   return s;
 }
 
+// ---------------------------------------------------------------- the page's password
+// Kept as a salted SHA-256, hashed 2000 times so a copied settings file is slow to guess from.
+static String hexOf(const uint8_t* b, size_t n) {
+  static const char* H = "0123456789abcdef";
+  String s;
+  s.reserve(n * 2);
+  for (size_t i = 0; i < n; i++) { s += H[b[i] >> 4]; s += H[b[i] & 15]; }
+  return s;
+}
+
+static String hashOf(const String& salt, const String& pass) {
+  uint8_t d[32];
+  br_sha256_context c;
+  br_sha256_init(&c);
+  br_sha256_update(&c, salt.c_str(), salt.length());
+  br_sha256_update(&c, pass.c_str(), pass.length());
+  br_sha256_out(&c, d);
+  for (int i = 0; i < 2000; i++) {
+    br_sha256_init(&c);
+    br_sha256_update(&c, d, sizeof(d));
+    br_sha256_update(&c, salt.c_str(), salt.length());
+    br_sha256_out(&c, d);
+    if (i % 500 == 0) yield();
+  }
+  return hexOf(d, sizeof(d));
+}
+
+void setWebPassword(const String& pass) {
+  if (pass.isEmpty()) { cfg.webSalt = ""; cfg.webHash = ""; return; }
+  uint8_t salt[8];
+  for (auto& b : salt) b = ESP.random() & 0xFF;
+  cfg.webSalt = hexOf(salt, sizeof(salt));
+  cfg.webHash = hashOf(cfg.webSalt, pass);
+}
+
+bool webPasswordOk(const String& pass) {
+  if (cfg.webHash.isEmpty()) return pass.isEmpty();
+  String h = hashOf(cfg.webSalt, pass);
+  if (h.length() != cfg.webHash.length()) return false;
+  uint8_t diff = 0;
+  for (size_t i = 0; i < h.length(); i++) diff |= h[i] ^ cfg.webHash[i];
+  return diff == 0;
+}
+
+// ---------------------------------------------------------------- load and save
 void settingsDefaults() {
   cfg = Settings();
-  char tag[7];
-  snprintf(tag, sizeof(tag), "%06X", ESP.getChipId());
-  cfg.apSsid = String("HealthMon-") + tag;
+  cfg.apSsid = "HealthMon-" + boardTag();
   cfg.apPass = "healthmon";
   cfg.tz = TZ_OPTIONS[0].posix;
   cfg.dev[0].enabled = true;
@@ -43,6 +100,8 @@ bool settingsLoad() {
   File f = LittleFS.open(FILE_NAME, "r");
   if (!f) return false;
   for (auto& d : cfg.dev) d = Device();            // the file holds the whole list
+  cfg.wiring = WIRING_WIRED;                       // no "wiring" line: a board from before 2.0, which was wired
+  bool hasWebLines = false;
   while (f.available()) {
     String line = f.readStringUntil('\n');
     line.replace("\r", "");
@@ -59,6 +118,9 @@ bool settingsLoad() {
     else if (k == "auto_update") cfg.autoUpdate = v == "1";
     else if (k == "update_hour") cfg.updateHour = constrain(v.toInt(), 0, 23);
     else if (k == "tz")          cfg.tz = v;
+    else if (k == "wiring")      cfg.wiring = v.toInt() == WIRING_WIRED ? WIRING_WIRED : WIRING_SOLDERED;
+    else if (k == "web_salt")    { cfg.webSalt = v; hasWebLines = true; }
+    else if (k == "web_hash")    { cfg.webHash = v; hasWebLines = true; }
     else if (k.startsWith("dev")) {
       int i = k.substring(3).toInt();
       int b[4], n = 0;
@@ -81,6 +143,10 @@ bool settingsLoad() {
   f.close();
   if (cfg.apSsid.isEmpty()) cfg.apSsid = "HealthMon";
   if (cfg.tz.isEmpty()) cfg.tz = TZ_OPTIONS[0].posix;
+  if (!hasWebLines) {                              // from before 2.0: keep the login it had, and note the wiring
+    setWebPassword(cfg.apPass);
+    settingsSave();
+  }
   return true;
 }
 
@@ -97,6 +163,9 @@ bool settingsSave() {
   f.printf("auto_update=%d\n", cfg.autoUpdate ? 1 : 0);
   f.printf("update_hour=%u\n", cfg.updateHour);
   f.printf("tz=%s\n", clean(cfg.tz).c_str());
+  f.printf("wiring=%u\n", cfg.wiring);
+  f.printf("web_salt=%s\n", cfg.webSalt.c_str());
+  f.printf("web_hash=%s\n", cfg.webHash.c_str());
   for (uint8_t i = 0; i < MAX_DEVICES; i++) {
     const Device& d = cfg.dev[i];
     if (d.url.isEmpty()) continue;
@@ -104,4 +173,17 @@ bool settingsSave() {
   }
   f.close();
   return true;
+}
+
+void factoryReset() {
+  Serial.println(F("\nFactory reset: erasing every setting and restarting"));
+  LittleFS.remove(FILE_NAME);
+  for (uint8_t i = 0; i < 3; i++) {             // three full blinks: it's done
+    displayAll(true);
+    delay(250);
+    displayAll(false);
+    delay(250);
+  }
+  ESP.restart();
+  while (true) delay(100);
 }

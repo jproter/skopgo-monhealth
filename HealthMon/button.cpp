@@ -1,0 +1,141 @@
+// The board's buttons.
+//
+// RST (every board) restarts the ESP8266, so its presses are told apart at the next start-up, from a note kept in the
+// RTC memory (it survives a reset, not a power cut):
+//
+//   pressed once        the board starts normally and scrolls its IP address once it's on Wi-Fi
+//   pressed twice       the second press within the start-up window (the display shows 1): the setup hotspot opens
+//   held 10 to 20 s     factory reset
+//
+// While RST is held the chip is stopped, so it can't time the hold itself. Instead the internet time is noted every
+// 0.2 s, and after the next start-up, once the time is known again, the gap is the hold. That only works when the board
+// had internet time before the press and gets it back after it; otherwise the hold counts as one press.
+//
+// Flash (wired NodeMCU only, on D3; on a soldered D1 mini D3 drives the display): a 0.5-2 s press scrolls the IP
+// address, and pressed during the start-up window it opens the setup hotspot.
+#include <ESP8266WiFi.h>
+#include <Ticker.h>
+#include <sys/time.h>
+#include <user_interface.h>
+#include "app.h"
+
+// ---------------------------------------------------------------- RST
+static const uint32_t RTC_MAGIC  = 0x484D5232;     // "HMR2"
+static const uint32_t RTC_BLOCK  = 16;             // in 4-byte blocks; the OTA updater uses block 64 and up
+static const time_t   TIME_VALID = 1700000000;     // earlier = NTP hasn't answered yet
+
+struct RtcNote {
+  uint32_t magic;
+  uint32_t presses;      // RST presses in a row so far
+  uint32_t inWindow;     // 1 while the start-up window that followed a RST press is open
+  uint32_t sec, ms;      // the internet time a moment ago; 0 = not known in this run
+  uint32_t check;
+};
+static RtcNote note;
+static Ticker clockTick;
+static uint64_t pressedAtMs = 0;                   // the internet time (ms) when RST went down
+static int8_t holdVerdict = -2;
+
+static uint32_t checksum(const RtcNote& n) {
+  return (n.magic ^ (n.presses * 2654435761u) ^ (n.inWindow * 40503u) ^ n.sec ^ (n.ms << 16)) + 0x5A5A1234u;
+}
+
+static void noteWrite() {
+  note.magic = RTC_MAGIC;
+  note.check = checksum(note);
+  ESP.rtcUserMemoryWrite(RTC_BLOCK, (uint32_t*)&note, sizeof(note));
+}
+
+static void clockNote() {                          // every 0.2 s, from a timer: it keeps going during slow checks
+  timeval tv;
+  gettimeofday(&tv, nullptr);
+  if (tv.tv_sec < TIME_VALID) return;
+  note.sec = tv.tv_sec;
+  note.ms = tv.tv_usec / 1000;
+  noteWrite();
+}
+
+uint8_t rstBegin() {
+  RtcNote old;
+  bool valid = ESP.rtcUserMemoryRead(RTC_BLOCK, (uint32_t*)&old, sizeof(old)) && old.magic == RTC_MAGIC &&
+               old.check == checksum(old);
+  bool byRst = ESP.getResetInfoPtr()->reason == REASON_EXT_SYS_RST;
+  uint8_t presses = 0;
+  if (byRst) presses = (valid && old.inWindow) ? (uint8_t)min<uint32_t>(old.presses + 1, 9) : 1;
+  if (byRst && valid && old.sec) {
+    pressedAtMs = (uint64_t)old.sec * 1000 + old.ms;
+    holdVerdict = -1;
+  }
+  note = RtcNote();
+  note.presses = presses;
+  note.inWindow = byRst ? 1 : 0;
+  note.sec = note.ms = 0;                          // this run's time isn't known yet: a press now can't be timed
+  noteWrite();
+  clockTick.attach_ms(200, clockNote);
+  return presses;
+}
+
+void rstWindowOver() {
+  note.inWindow = 0;
+  noteWrite();
+}
+
+int8_t rstHoldVerdict() {
+  if (holdVerdict != -1) return holdVerdict;
+  timeval tv;
+  gettimeofday(&tv, nullptr);
+  if (tv.tv_sec < TIME_VALID) return -1;
+  uint64_t nowMs = (uint64_t)tv.tv_sec * 1000 + tv.tv_usec / 1000;
+  int64_t held = (int64_t)(nowMs - millis()) - (int64_t)pressedAtMs;   // the chip started when RST was let go
+  holdVerdict = (held >= 10000 && held <= 20000) ? 1 : 0;
+  Serial.printf("\nRST was held about %.1f s\n", held / 1000.0);
+  return holdVerdict;
+}
+
+// ---------------------------------------------------------------- the IP address on the display
+void showIp() {
+  String text = consoleInPortal ? WiFi.softAPIP().toString()
+                                : WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() : String("0.0.0.0");
+  Serial.printf("\n[display] showing %s\n", text.c_str());
+  displayScroll("  " + text);
+}
+
+// ---------------------------------------------------------------- Flash (wired NodeMCU)
+// An interrupt times each press, so a press during a slow check isn't missed.
+static const uint8_t PIN_FLASH = D3;               // GPIO0, active LOW
+static volatile uint32_t btnDownAt = 0, btnHeldMs = 0;
+static volatile bool btnEvent = false;
+static bool flashReady = false;
+
+IRAM_ATTR static void btnIsr() {
+  uint32_t now = micros();
+  if (digitalRead(PIN_FLASH) == LOW) {
+    btnDownAt = now ? now : 1;
+  } else if (btnDownAt) {
+    btnHeldMs = (now - btnDownAt) / 1000;
+    btnDownAt = 0;
+    btnEvent = true;
+  }
+}
+
+bool flashDown() {
+  if (cfg.wiring != WIRING_WIRED) return false;
+  if (!flashReady) { pinMode(PIN_FLASH, INPUT_PULLUP); flashReady = true; }
+  return digitalRead(PIN_FLASH) == LOW;
+}
+
+void buttonBegin() {
+  if (cfg.wiring != WIRING_WIRED) return;
+  flashDown();
+  attachInterrupt(digitalPinToInterrupt(PIN_FLASH), btnIsr, CHANGE);
+}
+
+void buttonPoll() {
+  if (!btnEvent) return;
+  noInterrupts();
+  uint32_t held = btnHeldMs;
+  btnEvent = false;
+  interrupts();
+  if (held < 500 || held > 2000) return;                  // bounces and long presses do nothing
+  showIp();
+}

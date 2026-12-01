@@ -1,11 +1,13 @@
-// SkopGO HealthMon: a NodeMCU (ESP8266) + MAX7219 8x8 red LED matrix that shows whether the monitored devices are fine.
+// SkopGO HealthMon: an ESP8266 (Wemos D1 mini or NodeMCU) + MAX7219 8x8 red LED matrix that shows whether the
+// monitored devices are fine.
 //
 //   every device answers OK                -> small smiley, steady
 //   some device answers ALARM, none down   -> bell, steady, with rays around it blinking 2 s on / 0.5 s off
 //   some device doesn't answer             -> exclamation mark, flashing 2 s on / 0.5 s off
 //
-// The top-right LED lights while a check runs and for 0.3 s after it.
-// Press Flash in the first 3 s after power-up (while the top-right LED is lit) to open the setup portal.
+// The top-right LED lights while a check runs and for 0.3 s after it, and during the 3 s start-up window.
+// RST: once = show the IP address, twice = setup hotspot, held 10-20 s = factory reset (button.cpp).
+// Without Wi-Fi (none saved, can't join it in 20 s, or lost for a minute) the setup hotspot opens by itself.
 // The serial console (115200 baud) is always listening: a numbered menu (Enter redraws it).
 // Wiring and setup: README.md.
 
@@ -13,8 +15,10 @@
 #include <LittleFS.h>
 #include "app.h"
 
-static const uint8_t  PIN_FLASH       = D3;      // the NodeMCU's Flash button (GPIO0), active LOW
 static const uint32_t SETUP_WINDOW_MS = 3000;
+static const uint32_t JOIN_TIMEOUT_MS = 20000;   // no address by then at start-up: the setup hotspot opens
+static const uint32_t WIFI_LOST_MS    = 60000;   // Wi-Fi lost this long while monitoring: the setup hotspot opens
+static const uint32_t HOLD_WAIT_MS    = 20000;   // how long to wait for the internet time to judge a RST hold
 static const uint32_t FLASH_ON_MS     = 2000;
 static const uint32_t FLASH_OFF_MS    = 500;
 static const uint32_t CHECK_LED_MS    = 300;
@@ -27,39 +31,11 @@ uint32_t lastCheckAt = 0;
 static bool     checkedOnce   = false;
 static bool     checking      = false;
 static uint32_t checkLedUntil = 0;
+static bool     ipAfterStart  = false; // RST was pressed once: show the IP address (unless it was a 10-20 s hold)
+static uint32_t joinedAt      = 0;
+static uint32_t wifiLostAt    = 0;
 
-// ---------------------------------------------------------------- Flash button after start-up
-// An interrupt times each press, so a press during a slow check isn't missed. 0.5 to 2 s scrolls the IP address.
-static volatile uint32_t btnDownAt = 0, btnHeldMs = 0;
-static volatile bool btnEvent = false;
-
-IRAM_ATTR static void btnIsr() {
-  uint32_t now = micros();
-  if (digitalRead(PIN_FLASH) == LOW) {
-    btnDownAt = now ? now : 1;
-  } else if (btnDownAt) {
-    btnHeldMs = (now - btnDownAt) / 1000;
-    btnDownAt = 0;
-    btnEvent = true;
-  }
-}
-
-void buttonBegin() {
-  attachInterrupt(digitalPinToInterrupt(PIN_FLASH), btnIsr, CHANGE);
-}
-
-void buttonPoll() {
-  if (!btnEvent) return;
-  noInterrupts();
-  uint32_t held = btnHeldMs;
-  btnEvent = false;
-  interrupts();
-  if (held < 500 || held > 2000) return;                  // bounces and long presses do nothing
-  IPAddress ip = consoleInPortal ? WiFi.softAPIP() : WiFi.localIP();
-  String text = (consoleInPortal || WiFi.status() == WL_CONNECTED) ? ip.toString() : String("0.0.0.0");
-  Serial.printf("\n[button] showing %s\n", text.c_str());
-  displayScroll("  " + text);
-}
+static bool wifiReady() { return WiFi.status() == WL_CONNECTED && WiFi.localIP().isSet(); }
 
 static void render() {
   if (displayScrolling()) return;                         // the IP address is rolling by
@@ -81,7 +57,9 @@ static void render() {
   displayShow(frame);
 }
 
-static void runCheck() {
+void requestCheck() { checkedOnce = false; }
+
+void runCheck() {
   checking = true;
   render();
   Status worst = ST_UNKNOWN;
@@ -113,25 +91,51 @@ static void runCheck() {
   }
 }
 
+// After a single RST press: wait for the internet time to tell a 10-20 s hold (factory reset) from a press (IP).
+static void afterRstPress() {
+  if (!ipAfterStart) return;
+  int8_t v = rstHoldVerdict();
+  if (v == 1) factoryReset();
+  if (v == -1 && millis() - joinedAt < HOLD_WAIT_MS) return;
+  ipAfterStart = false;
+  showIp();
+}
+
+static void watchWifi() {
+  if (wifiReady()) { wifiLostAt = 0; return; }
+  uint32_t now = millis();
+  if (!wifiLostAt) wifiLostAt = now ? now : 1;
+  else if (now - wifiLostAt > WIFI_LOST_MS) {
+    Serial.println(F("\nWi-Fi lost for a minute: opening the setup hotspot"));
+    portalRun(PORTAL_NO_WIFI);                    // never returns
+  }
+}
+
 void setup() {
   Serial.begin(115200);
   Serial.println("\nSkopGO HealthMon " FW_VERSION);
+  uint8_t presses = rstBegin();
   LittleFS.begin();
   bool saved = settingsLoad();
-  displayInit(cfg.brightness);
+  displayInit(cfg.brightness, cfg.wiring);
   displaySetRotation(cfg.rotation);
-  displayShow(CORNER);                            // the setup window (and the orientation check)
-  pinMode(PIN_FLASH, INPUT_PULLUP);
+  Serial.printf("Wiring: %s\n", wiringName(cfg.wiring));
+  if (presses) Serial.printf("RST pressed %u time%s\n", presses, presses == 1 ? "" : "s");
 
-  bool wantSetup = !saved || cfg.wifiSsid.isEmpty();
+  bool asked = presses >= 2;
+  bool wantSetup = asked || !saved || cfg.wifiSsid.isEmpty();
+  if (presses == 1) displayGlyph('1');            // press RST again now for the setup hotspot
+  else displayShow(CORNER);                       // the start-up window (and the orientation check)
   uint32_t t0 = millis();
   while (!wantSetup && millis() - t0 < SETUP_WINDOW_MS) {
-    if (digitalRead(PIN_FLASH) == LOW) wantSetup = true;
+    if (flashDown()) wantSetup = asked = true;
     consolePoll();
     delay(10);
   }
-  buttonBegin();                                  // short presses from now on show the IP address
-  if (wantSetup) portalRun();                     // never returns
+  rstWindowOver();
+  displayShow(CORNER);
+  buttonBegin();                                  // short Flash presses from now on show the IP address
+  if (wantSetup) portalRun(asked ? PORTAL_ASKED : PORTAL_NO_WIFI);   // never returns
 
   WiFi.persistent(false);
   WiFi.mode(WIFI_STA);
@@ -141,13 +145,21 @@ void setup() {
   timeSetup();
   webBegin(false);                                // the settings page at the board's IP
   t0 = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000) { consolePoll(); delay(50); }
-  Serial.printf("Wi-Fi: %s\n", WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString().c_str() : "not connected yet");
+  while (!wifiReady() && millis() - t0 < JOIN_TIMEOUT_MS) { consolePoll(); delay(50); }
+  if (!wifiReady()) {
+    Serial.printf("Wi-Fi: could not join %s, opening the setup hotspot\n", cfg.wifiSsid.c_str());
+    portalRun(PORTAL_NO_WIFI);                    // never returns
+  }
+  Serial.printf("Wi-Fi: %s\n", WiFi.localIP().toString().c_str());
+  joinedAt = millis();
+  ipAfterStart = presses == 1;
   consoleBegin();
 }
 
 void loop() {
-  if (consoleWantsPortal) portalRun();            // never returns
+  if (consoleWantsPortal) portalRun(PORTAL_ASKED);   // never returns
+  watchWifi();
+  afterRstPress();
   buttonPoll();
   if (displayScrolling()) {                       // no checks while the IP address rolls by
     consolePoll();

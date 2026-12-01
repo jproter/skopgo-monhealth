@@ -1,10 +1,14 @@
 // MAX7219 8x8 red LED matrix, driven by bit-banging (no library).
 #include "app.h"
 
-// ---------------------------------------------------------------- wiring (NodeMCU pin labels)
-static const uint8_t PIN_DIN = D7;
-static const uint8_t PIN_CLK = D5;
-static const uint8_t PIN_CS  = D6;
+// ---------------------------------------------------------------- wiring (cfg.wiring, set by displayInit)
+// Soldered D1 mini: its D2, D3, D4, G and 5V pins line up with the module's CLK, CS, DIN, GND and VCC.
+// D3 (GPIO0) and D4 (GPIO2) must be high at power-up; the D1 mini's pull-ups keep them so, as the MAX7219's inputs
+// don't pull. D4 also drives the D1 mini's blue LED (lit when low), so DIN rests high between transfers.
+static uint8_t PIN_DIN = D4;
+static uint8_t PIN_CLK = D2;
+static uint8_t PIN_CS  = D3;
+static bool dinRestsHigh = true;
 
 // ---------------------------------------------------------------- orientation
 // At power-up only the top-right LED lights for 3 s. If another corner lights, change these until it is top-right
@@ -99,13 +103,17 @@ static void mxSend(uint8_t reg, uint8_t data) {
   shiftOut(PIN_DIN, PIN_CLK, MSBFIRST, reg);
   shiftOut(PIN_DIN, PIN_CLK, MSBFIRST, data);
   digitalWrite(PIN_CS, HIGH);
+  if (dinRestsHigh) digitalWrite(PIN_DIN, HIGH);
 }
 
-void displayInit(uint8_t brightness) {
+void displayInit(uint8_t brightness, uint8_t wiring) {
+  if (wiring == WIRING_WIRED) { PIN_DIN = D7; PIN_CLK = D5; PIN_CS = D6; dinRestsHigh = false; }
+  else                        { PIN_DIN = D4; PIN_CLK = D2; PIN_CS = D3; dinRestsHigh = true; }
+  digitalWrite(PIN_CS, HIGH);
+  digitalWrite(PIN_DIN, dinRestsHigh ? HIGH : LOW);
   pinMode(PIN_DIN, OUTPUT);
   pinMode(PIN_CLK, OUTPUT);
   pinMode(PIN_CS, OUTPUT);
-  digitalWrite(PIN_CS, HIGH);
   mxSend(0x0F, 0x00);           // display test off
   mxSend(0x09, 0x00);           // no BCD decode: raw LEDs
   mxSend(0x0B, 0x07);           // scan all 8 rows
@@ -177,6 +185,21 @@ static bool scrolling = false;
 static const Glyph* glyphFor(char c) {
   for (const Glyph& g : FONT) if (g.c == c) return &g;
   return nullptr;
+}
+
+void displayGlyph(char c) {
+  uint8_t frame[8] = {0};
+  const Glyph* g = glyphFor(c);
+  if (g && g->w == 5)
+    for (uint8_t r = 0; r < 7; r++) frame[r + 1] = g->rows[r] << 2;   // rows 1-7, columns 1-5
+  frame[0] |= 0x01;                             // the top-right LED: the start-up window is open
+  displayShow(frame);
+}
+
+void displayAll(bool on) {
+  uint8_t frame[8];
+  memset(frame, on ? 0xFF : 0x00, sizeof(frame));
+  displayShow(frame);
 }
 
 // Is column `col` (0 = left edge of the text), row `row` of the text lit?

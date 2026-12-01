@@ -1,0 +1,156 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1000 700" width="1000" height="700" font-family="Helvetica, Arial, sans-serif">
+  <rect width="1000" height="700" fill="#ffffff"/>
+
+  <!-- title -->
+  <text x="40" y="42" font-size="22" font-weight="bold" fill="#222">HealthMon wiring: Wemos D1 mini → MAX7219 8×8 LED matrix</text>
+  <text x="40" y="64" font-size="13" fill="#666">Top view, USB at the bottom. Firmware setting System → Wiring: wired (D7/D6/D5), as on the NodeMCU.</text>
+
+  <!-- ============================================================ Wemos D1 mini -->
+  <rect x="140" y="80" width="220" height="440" rx="14" fill="#1565c0" stroke="#0d3c78" stroke-width="2"/>
+  <!-- antenna -->
+  <polyline points="205,120 205,96 225,96 225,116 245,116 245,96 265,96 265,116 285,116 285,96 295,96"
+            fill="none" stroke="#d4af37" stroke-width="3"/>
+  <!-- ESP-12 shield -->
+  <rect x="210" y="138" width="80" height="190" rx="4" fill="#c9ccd1" stroke="#8d9198"/>
+  <text x="250" y="225" font-size="11" fill="#444" text-anchor="middle">ESP-12F</text>
+  <text x="250" y="241" font-size="11" fill="#444" text-anchor="middle">ESP8266</text>
+  <text x="250" y="356" font-size="15" font-weight="bold" fill="#fff" text-anchor="middle">WEMOS</text>
+  <text x="250" y="376" font-size="15" font-weight="bold" fill="#fff" text-anchor="middle">D1 mini</text>
+  <!-- USB-serial chip -->
+  <rect x="226" y="398" width="48" height="40" rx="2" fill="#222"/>
+  <text x="250" y="422" font-size="9" fill="#bbb" text-anchor="middle">CH340</text>
+  <!-- USB socket -->
+  <rect x="215" y="500" width="70" height="36" rx="4" fill="#b0b4ba" stroke="#7a7e85"/>
+  <text x="250" y="523" font-size="11" fill="#333" text-anchor="middle">USB</text>
+
+  <!-- left pin column -->
+  <g font-size="13" fill="#fff" font-weight="bold">
+    <text x="176" y="135">RST</text>
+    <text x="176" y="183">A0</text>
+    <text x="176" y="231">D0</text>
+    <text x="176" y="279">D5</text>
+    <text x="176" y="327">D6</text>
+    <text x="176" y="375">D7</text>
+    <text x="176" y="423">D8</text>
+    <text x="176" y="471">3V3</text>
+  </g>
+  <!-- right pin column -->
+  <g font-size="13" fill="#fff" font-weight="bold" text-anchor="end">
+    <text x="324" y="135">TX</text>
+    <text x="324" y="183">RX</text>
+    <text x="324" y="231">D1</text>
+    <text x="324" y="279">D2</text>
+    <text x="324" y="327">D3</text>
+    <text x="324" y="375">D4</text>
+    <text x="324" y="423">G</text>
+    <text x="324" y="471">5V</text>
+  </g>
+
+  <!-- ============================================================ wires (white underlay, then colour) -->
+  <g fill="none" stroke-linejoin="round" stroke-linecap="round">
+    <!-- D5 -> CLK -->
+    <polyline points="160,274 60,274 60,610 630,610 630,392 662,392" stroke="#fff" stroke-width="9"/>
+    <polyline points="160,274 60,274 60,610 630,610 630,392 662,392" stroke="#1e88e5" stroke-width="5"/>
+    <!-- D6 -> CS -->
+    <polyline points="160,322 80,322 80,590 610,590 610,344 662,344" stroke="#fff" stroke-width="9"/>
+    <polyline points="160,322 80,322 80,590 610,590 610,344 662,344" stroke="#8e24aa" stroke-width="5"/>
+    <!-- D7 -> DIN -->
+    <polyline points="160,370 100,370 100,570 590,570 590,296 662,296" stroke="#fff" stroke-width="9"/>
+    <polyline points="160,370 100,370 100,570 590,570 590,296 662,296" stroke="#fb8c00" stroke-width="5"/>
+    <!-- 5V -> VCC -->
+    <polyline points="340,466 560,466 560,200 662,200" stroke="#fff" stroke-width="9"/>
+    <polyline points="340,466 560,466 560,200 662,200" stroke="#e53935" stroke-width="5"/>
+    <!-- G -> GND (drawn last of the two, so it passes over VCC) -->
+    <polyline points="340,418 530,418 530,248 662,248" stroke="#fff" stroke-width="9"/>
+    <polyline points="340,418 530,418 530,248 662,248" stroke="#222" stroke-width="5"/>
+    <!-- D3 -> push button -> G -->
+    <polyline points="340,322 420,322 420,352" stroke="#fff" stroke-width="9"/>
+    <polyline points="340,322 420,322 420,352" stroke="#00897b" stroke-width="5"/>
+    <polyline points="420,388 420,418" stroke="#fff" stroke-width="9"/>
+    <polyline points="420,388 420,418" stroke="#00897b" stroke-width="5"/>
+  </g>
+  <circle cx="420" cy="418" r="6" fill="#222"/>
+
+  <!-- push button -->
+  <rect x="404" y="352" width="32" height="36" rx="3" fill="#455a64" stroke="#263238" stroke-width="2"/>
+  <circle cx="420" cy="370" r="9" fill="#111"/>
+  <text x="444" y="366" font-size="12" font-weight="bold" fill="#222">Push button</text>
+  <text x="444" y="382" font-size="11" fill="#555">(setup / IP)</text>
+
+  <!-- D1 mini pins (drawn over the wire ends) -->
+  <g fill="#d4af37" stroke="#8a6d16" stroke-width="1.5">
+    <circle cx="160" cy="130" r="8"/><circle cx="160" cy="178" r="8"/><circle cx="160" cy="226" r="8"/>
+    <circle cx="160" cy="274" r="8"/><circle cx="160" cy="322" r="8"/><circle cx="160" cy="370" r="8"/>
+    <circle cx="160" cy="418" r="8"/><circle cx="160" cy="466" r="8"/>
+    <circle cx="340" cy="130" r="8"/><circle cx="340" cy="178" r="8"/><circle cx="340" cy="226" r="8"/>
+    <circle cx="340" cy="274" r="8"/><circle cx="340" cy="322" r="8"/><circle cx="340" cy="370" r="8"/>
+    <circle cx="340" cy="418" r="8"/><circle cx="340" cy="466" r="8"/>
+  </g>
+  <g fill="#333">
+    <circle cx="160" cy="130" r="3"/><circle cx="160" cy="178" r="3"/><circle cx="160" cy="226" r="3"/>
+    <circle cx="160" cy="274" r="3"/><circle cx="160" cy="322" r="3"/><circle cx="160" cy="370" r="3"/>
+    <circle cx="160" cy="418" r="3"/><circle cx="160" cy="466" r="3"/>
+    <circle cx="340" cy="130" r="3"/><circle cx="340" cy="178" r="3"/><circle cx="340" cy="226" r="3"/>
+    <circle cx="340" cy="274" r="3"/><circle cx="340" cy="322" r="3"/><circle cx="340" cy="370" r="3"/>
+    <circle cx="340" cy="418" r="3"/><circle cx="340" cy="466" r="3"/>
+  </g>
+
+  <!-- ============================================================ MAX7219 module -->
+  <rect x="640" y="150" width="320" height="300" rx="10" fill="#17663a" stroke="#0d4024" stroke-width="2"/>
+  <text x="662" y="180" font-size="11" fill="#cfe8d8" text-anchor="middle">IN</text>
+  <g fill="#d4af37" stroke="#8a6d16" stroke-width="1.5">
+    <rect x="654" y="192" width="16" height="16"/>
+    <rect x="654" y="240" width="16" height="16"/>
+    <rect x="654" y="288" width="16" height="16"/>
+    <rect x="654" y="336" width="16" height="16"/>
+    <rect x="654" y="384" width="16" height="16"/>
+  </g>
+  <g fill="#333">
+    <circle cx="662" cy="200" r="3"/><circle cx="662" cy="248" r="3"/><circle cx="662" cy="296" r="3"/>
+    <circle cx="662" cy="344" r="3"/><circle cx="662" cy="392" r="3"/>
+  </g>
+  <g font-size="13" font-weight="bold" fill="#fff">
+    <text x="678" y="205">VCC</text>
+    <text x="678" y="253">GND</text>
+    <text x="678" y="301">DIN</text>
+    <text x="678" y="349">CS</text>
+    <text x="678" y="397">CLK</text>
+  </g>
+  <!-- 8x8 matrix -->
+  <rect x="728" y="190" width="212" height="212" rx="4" fill="#111"/>
+  <g fill="#5a1010">
+    <circle cx="747" cy="209" r="9"/><circle cx="772" cy="209" r="9"/><circle cx="797" cy="209" r="9"/><circle cx="822" cy="209" r="9"/><circle cx="847" cy="209" r="9"/><circle cx="872" cy="209" r="9"/><circle cx="897" cy="209" r="9"/>
+    <circle cx="747" cy="234" r="9"/><circle cx="772" cy="234" r="9"/><circle cx="797" cy="234" r="9"/><circle cx="822" cy="234" r="9"/><circle cx="847" cy="234" r="9"/><circle cx="872" cy="234" r="9"/><circle cx="897" cy="234" r="9"/><circle cx="922" cy="234" r="9"/>
+    <circle cx="747" cy="259" r="9"/><circle cx="772" cy="259" r="9"/><circle cx="797" cy="259" r="9"/><circle cx="822" cy="259" r="9"/><circle cx="847" cy="259" r="9"/><circle cx="872" cy="259" r="9"/><circle cx="897" cy="259" r="9"/><circle cx="922" cy="259" r="9"/>
+    <circle cx="747" cy="284" r="9"/><circle cx="772" cy="284" r="9"/><circle cx="797" cy="284" r="9"/><circle cx="822" cy="284" r="9"/><circle cx="847" cy="284" r="9"/><circle cx="872" cy="284" r="9"/><circle cx="897" cy="284" r="9"/><circle cx="922" cy="284" r="9"/>
+    <circle cx="747" cy="309" r="9"/><circle cx="772" cy="309" r="9"/><circle cx="797" cy="309" r="9"/><circle cx="822" cy="309" r="9"/><circle cx="847" cy="309" r="9"/><circle cx="872" cy="309" r="9"/><circle cx="897" cy="309" r="9"/><circle cx="922" cy="309" r="9"/>
+    <circle cx="747" cy="334" r="9"/><circle cx="772" cy="334" r="9"/><circle cx="797" cy="334" r="9"/><circle cx="822" cy="334" r="9"/><circle cx="847" cy="334" r="9"/><circle cx="872" cy="334" r="9"/><circle cx="897" cy="334" r="9"/><circle cx="922" cy="334" r="9"/>
+    <circle cx="747" cy="359" r="9"/><circle cx="772" cy="359" r="9"/><circle cx="797" cy="359" r="9"/><circle cx="822" cy="359" r="9"/><circle cx="847" cy="359" r="9"/><circle cx="872" cy="359" r="9"/><circle cx="897" cy="359" r="9"/><circle cx="922" cy="359" r="9"/>
+    <circle cx="747" cy="384" r="9"/><circle cx="772" cy="384" r="9"/><circle cx="797" cy="384" r="9"/><circle cx="822" cy="384" r="9"/><circle cx="847" cy="384" r="9"/><circle cx="872" cy="384" r="9"/><circle cx="897" cy="384" r="9"/><circle cx="922" cy="384" r="9"/>
+  </g>
+  <!-- the top-right check LED, lit -->
+  <circle cx="922" cy="209" r="9" fill="#ff3b30"/>
+  <circle cx="922" cy="209" r="13" fill="none" stroke="#ff3b30" stroke-opacity="0.35" stroke-width="4"/>
+  <text x="834" y="432" font-size="14" font-weight="bold" fill="#fff" text-anchor="middle">MAX7219 8×8 matrix</text>
+
+  <!-- ============================================================ legend -->
+  <g font-size="13" fill="#222">
+    <text x="672" y="492" font-size="14" font-weight="bold">Connections</text>
+    <line x1="672" y1="514" x2="702" y2="514" stroke="#e53935" stroke-width="5" stroke-linecap="round"/>
+    <text x="714" y="519"><tspan font-weight="bold">5V</tspan> → VCC</text>
+    <line x1="672" y1="538" x2="702" y2="538" stroke="#222" stroke-width="5" stroke-linecap="round"/>
+    <text x="714" y="543"><tspan font-weight="bold">G</tspan> → GND</text>
+    <line x1="672" y1="562" x2="702" y2="562" stroke="#fb8c00" stroke-width="5" stroke-linecap="round"/>
+    <text x="714" y="567"><tspan font-weight="bold">D7</tspan> (GPIO13) → DIN</text>
+    <line x1="672" y1="586" x2="702" y2="586" stroke="#8e24aa" stroke-width="5" stroke-linecap="round"/>
+    <text x="714" y="591"><tspan font-weight="bold">D6</tspan> (GPIO12) → CS</text>
+    <line x1="672" y1="610" x2="702" y2="610" stroke="#1e88e5" stroke-width="5" stroke-linecap="round"/>
+    <text x="714" y="615"><tspan font-weight="bold">D5</tspan> (GPIO14) → CLK</text>
+    <line x1="672" y1="634" x2="702" y2="634" stroke="#00897b" stroke-width="5" stroke-linecap="round"/>
+    <text x="714" y="639"><tspan font-weight="bold">D3</tspan> (GPIO0) → button → G</text>
+  </g>
+
+  <!-- footer -->
+  <text x="40" y="672" font-size="12.5" fill="#555">The D1 mini has no Flash button: the push button on D3 takes its place. Press it after power-up, while the top-right LED is lit.</text>
+  <text x="40" y="690" font-size="12.5" fill="#555">Holding it during power-up starts the USB bootloader instead of HealthMon.</text>
+</svg>

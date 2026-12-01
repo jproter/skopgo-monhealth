@@ -1,327 +1,584 @@
-// The settings and status page, served in two ways:
+// The settings page (webpage.h) and the JSON API behind it, served in two ways:
 //
-//  - Setup hotspot (portalRun): started when Flash is pressed in the first seconds after power-up, or when no Wi-Fi
-//    is saved. The NodeMCU opens its own hotspot (cfg.apSsid) and serves the page at http://192.168.4.1 (any address
-//    typed while joined redirects there). It also joins the saved router, so devices and updates can be tested.
-//  - While monitoring (webBegin(false) + webPoll): the same page at the board's own IP on the router. There it asks
-//    for a login: user "admin", password = the setup hotspot password.
+//  - Setup hotspot (portalRun): the board opens its own hotspot (cfg.apSsid) and serves the page at
+//    http://192.168.4.1 (any address typed while joined redirects there). It also joins the saved router, so devices
+//    and updates can be tested. Opened by RST pressed twice, the serial menu, Flash at start-up (wired NodeMCU), or
+//    by itself when there's no Wi-Fi.
+//  - While monitoring (webBegin(false) + webPoll): the same page at the board's own IP on the router.
+//
+// Both ask for the page's password and then keep a session cookie. A board with no password yet takes an empty one
+// at the first sign-in and has to set a password before anything else. Every POST needs the header "X-HM: 1", which
+// a page on another site can't send, so it can't change settings through a signed-in browser.
 #include <ESP8266WiFi.h>
 #include <ESP8266WebServer.h>
-#include <ESP8266HTTPUpdateServer.h>
 #include <DNSServer.h>
+#include <WiFiUdp.h>
+#include <Updater.h>
 #include "app.h"
+#include "webpage.h"
 
 static ESP8266WebServer server(80);
-static ESP8266HTTPUpdateServer fileUpdater;
 static DNSServer dns;
-static uint32_t lastHit = 0;
 static bool hotspot = false;            // serving the setup hotspot (true) or the router network (false)
-static const char* WEB_USER = "admin";
-static bool pendingUpdate = false, pendingRestart = false;
+static bool serverStarted = false;
+static PortalReason portalWhy = PORTAL_ASKED;
+static uint32_t lastHit = 0;
+static bool pendingUpdate = false, pendingRestart = false, pendingFactory = false;
 static uint32_t pendingAt = 0;
-static String notice;
-static String scanOptions;
 bool consoleInPortal = false;
 
-static const uint32_t IDLE_RESTART_MS = 10UL * 60UL * 1000UL;   // no page opened for 10 min: back to monitoring
+static const uint32_t IDLE_RESTART_MS  = 10UL * 60UL * 1000UL;  // hotspot with no page use for 10 min: restart
+static const uint32_t BACK_ONLINE_MS   = 60UL * 1000UL;         // opened for lack of Wi-Fi, Wi-Fi is back, page idle 1 min
+static const uint32_t SESSION_IDLE_MS  = 8UL * 3600UL * 1000UL; // signed out after 8 h without using the page
+static const uint8_t  MAX_SESSIONS     = 4;
+static const uint8_t  MAX_FAILURES     = 5;                     // wrong passwords in a row before a 30 s pause
+static const uint32_t LOCKOUT_MS       = 30000;
+static const size_t   MIN_PASSWORD     = 6;
 
-static String esc(const String& s) {
+// ---------------------------------------------------------------- JSON helpers
+static String js(const String& s) {
   String o;
-  o.reserve(s.length() + 8);
+  o.reserve(s.length() + 4);
+  o += '"';
   for (char c : s) {
     switch (c) {
-      case '&': o += F("&amp;"); break;
-      case '<': o += F("&lt;"); break;
-      case '>': o += F("&gt;"); break;
-      case '"': o += F("&quot;"); break;
-      case '\'': o += F("&#39;"); break;
-      default: o += c;
+      case '"':  o += F("\\\""); break;
+      case '\\': o += F("\\\\"); break;
+      case '\n': o += F("\\n"); break;
+      case '\r': break;
+      case '\t': o += F("\\t"); break;
+      default:
+        if ((uint8_t)c < 0x20) { char b[8]; snprintf(b, sizeof(b), "\\u%04x", c); o += b; }
+        else o += c;
     }
   }
+  o += '"';
   return o;
 }
 
-static void scanNetworks() {
-  int n = WiFi.scanNetworks();
-  scanOptions = "";
-  for (int i = 0; i < n; i++) {
-    if (WiFi.SSID(i).isEmpty() || scanOptions.indexOf("\"" + esc(WiFi.SSID(i)) + "\"") >= 0) continue;
-    scanOptions += "<option value=\"" + esc(WiFi.SSID(i)) + "\">" + String(WiFi.RSSI(i)) + " dBm</option>";
+static const char* jb(bool b) { return b ? "true" : "false"; }
+
+static void sendJson(int code, const String& body) {
+  server.sendHeader(F("Cache-Control"), F("no-store"));
+  server.send(code, F("application/json"), body);
+}
+
+static void ok(const String& message = String()) {
+  sendJson(200, message.length() ? "{\"ok\":true,\"message\":" + js(message) + "}" : String(F("{\"ok\":true}")));
+}
+
+static void fail(int code, const String& error, const char* name = "") {
+  sendJson(code, "{\"ok\":false,\"error\":" + js(error) + ",\"code\":\"" + name + "\"}");
+}
+
+// ---------------------------------------------------------------- sessions
+struct WebSession { String token; uint32_t lastUse = 0; };
+static WebSession sessions[MAX_SESSIONS];
+static int8_t current = -1;             // the session of the request being handled
+static uint8_t failures = 0;
+static uint32_t lastFailAt = 0;
+
+static String cookieToken() {
+  String c = server.header("Cookie");
+  int at = c.indexOf("hm_session=");
+  if (at < 0) return String();
+  at += 11;
+  int end = c.indexOf(';', at);
+  String t = c.substring(at, end < 0 ? c.length() : end);
+  t.trim();
+  return t;
+}
+
+static int8_t findSession() {
+  String t = cookieToken();
+  if (t.length() != 32) return -1;
+  uint32_t now = millis();
+  for (int8_t i = 0; i < MAX_SESSIONS; i++) {
+    if (sessions[i].token.isEmpty() || sessions[i].token != t) continue;
+    if (now - sessions[i].lastUse > SESSION_IDLE_MS) { sessions[i].token = ""; return -1; }
+    sessions[i].lastUse = now;
+    return i;
   }
-  WiFi.scanDelete();
+  return -1;
 }
 
-static const char PAGE_HEAD[] PROGMEM = R"(<!DOCTYPE html><html><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>HealthMon setup</title><style>
-body{font-family:-apple-system,system-ui,sans-serif;max-width:860px;margin:0 auto;padding:16px;color:#222}
-h1{font-size:20px;font-weight:600}h2{font-size:16px;margin:24px 0 8px;border-bottom:1px solid #ddd;padding-bottom:4px}
-label{display:block;font-size:13px;color:#555;margin:10px 0 3px}input,select{font-size:15px;padding:6px;width:100%;box-sizing:border-box}
-input[type=checkbox]{width:auto}table{width:100%;border-collapse:collapse}td{padding:3px 2px;vertical-align:middle}
-button{font-size:15px;padding:8px 14px;margin:6px 6px 0 0}.note{font-size:13px;color:#666}
-.msg{background:#eef6ee;border:1px solid #9c9;padding:8px;margin:8px 0}.st td{border-bottom:1px solid #eee;font-size:14px}
-</style></head><body>)";
-
-static void sendPage(const String& body) {
-  String html = FPSTR(PAGE_HEAD);
-  html += body;
-  html += F("</body></html>");
-  server.send(200, "text/html; charset=utf-8", html);
-}
-
-static String staText() {
-  if (cfg.wifiSsid.isEmpty()) return "no network saved";
-  if (WiFi.status() == WL_CONNECTED) return "connected to " + esc(cfg.wifiSsid) + " (" + WiFi.localIP().toString() + ")";
-  return "not connected to " + esc(cfg.wifiSsid);
-}
-
-// On the router network the page needs the login; on the setup hotspot, joining it was the login.
-static bool allowed() {
-  if (hotspot || server.authenticate(WEB_USER, cfg.apPass.c_str())) return true;
-  server.requestAuthentication(BASIC_AUTH, "HealthMon");
-  return false;
-}
-
-static const char* statusColor(Status s) {
-  switch (s) {
-    case ST_OK:    return "#1a7f37";
-    case ST_ALARM: return "#b26a00";
-    case ST_DOWN:  return "#c62828";
-    default:       return "#666";
+static void startSession() {
+  int8_t slot = 0;
+  for (int8_t i = 0; i < MAX_SESSIONS; i++) {
+    if (sessions[i].token.isEmpty()) { slot = i; break; }
+    if (sessions[i].lastUse < sessions[slot].lastUse) slot = i;   // all in use: replace the oldest
   }
+  String t;
+  for (uint8_t i = 0; i < 4; i++) { char b[9]; snprintf(b, sizeof(b), "%08x", ESP.random()); t += b; }
+  sessions[slot].token = t;
+  sessions[slot].lastUse = millis();
+  current = slot;
+  server.sendHeader(F("Set-Cookie"), "hm_session=" + t + F("; Path=/; HttpOnly; SameSite=Strict"));
 }
 
-static String ago(uint32_t ms) {
-  uint32_t s = ms / 1000;
-  if (s < 120) return String(s) + " s ago";
-  if (s < 7200) return String(s / 60) + " min ago";
-  return String(s / 3600) + " h ago";
+static void endSessions(int8_t keep) {
+  for (int8_t i = 0; i < MAX_SESSIONS; i++) if (i != keep) sessions[i].token = "";
 }
 
-static String statusSection() {
-  String b = F("<h2>Status</h2>");
-  if (hotspot) {
-    b += F("<p class=note>The setup hotspot is open, so nothing is being monitored now. Use <b>Check devices now</b> below.</p>");
-    return b;
+static bool fromThisPage() { return server.header("X-HM") == "1"; }
+
+// A signed-in request; with forPassword it may come before a password is set (that's how the first one is set).
+static bool guard(bool forPassword = false) {
+  lastHit = millis();
+  if (server.method() == HTTP_POST && !fromThisPage()) { fail(403, F("Request refused"), "origin"); return false; }
+  current = findSession();
+  if (current < 0) { fail(401, F("Please sign in"), "login"); return false; }
+  if (!forPassword && cfg.webHash.isEmpty()) { fail(403, F("Set a password first"), "set_password"); return false; }
+  return true;
+}
+
+// ---------------------------------------------------------------- the page and the public answers
+static void handlePage() {
+  lastHit = millis();
+  server.sendHeader(F("Cache-Control"), F("no-cache"));
+  server.send_P(200, PSTR("text/html; charset=utf-8"), PAGE_HTML, sizeof(PAGE_HTML) - 1);
+}
+
+static void handleInfo() {
+  String j = F("{\"ok\":true,\"fw\":\"" FW_VERSION "\",\"tag\":");
+  j += js(boardTag());
+  j += F(",\"mode\":");
+  j += hotspot ? F("\"hotspot\"") : F("\"network\"");
+  j += F(",\"firstAccess\":");
+  j += jb(cfg.webHash.isEmpty());
+  j += F(",\"wiring\":");
+  j += cfg.wiring;
+  j += F(",\"ap\":");
+  j += js(cfg.apSsid);
+  j += '}';
+  sendJson(200, j);
+}
+
+static void handleLogin() {
+  lastHit = millis();
+  if (!fromThisPage()) { fail(403, F("Request refused"), "origin"); return; }
+  uint32_t now = millis();
+  if (failures >= MAX_FAILURES && now - lastFailAt < LOCKOUT_MS) {
+    fail(429, F("Too many wrong passwords. Wait 30 seconds and try again."), "locked");
+    return;
   }
-  b += "<p>Overall: <b style=\"color:" + String(statusColor(overallStatus)) + "\">" + (overallStatus == ST_UNKNOWN ? "no result yet" : statusName(overallStatus)) + "</b>";
-  if (lastCheckAt) b += " &middot; <span class=note>checked " + ago(millis() - lastCheckAt) + "</span>";
-  b += F(" &middot; <a href=\"/\">Refresh</a></p><table class=st>");
-  uint8_t n = 0;
+  if (!webPasswordOk(server.arg("password"))) {
+    if (failures < 250) failures++;
+    lastFailAt = now;
+    fail(401, cfg.webHash.isEmpty() ? F("No password is set yet: leave the field empty.") : F("Wrong password."), "wrong");
+    return;
+  }
+  failures = 0;
+  startSession();
+  sendJson(200, String(F("{\"ok\":true,\"mustSet\":")) + jb(cfg.webHash.isEmpty()) + '}');
+}
+
+static void handleLogout() {
+  if (!fromThisPage()) { fail(403, F("Request refused"), "origin"); return; }
+  int8_t s = findSession();
+  if (s >= 0) sessions[s].token = "";
+  server.sendHeader(F("Set-Cookie"), F("hm_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict"));
+  ok();
+}
+
+// ---------------------------------------------------------------- state
+static String stateJson() {
+  bool joined = WiFi.status() == WL_CONNECTED;
+  String j;
+  j.reserve(4096);
+  j += F("{\"ok\":true,\"fw\":\"" FW_VERSION "\",\"tag\":");
+  j += js(boardTag());
+  j += F(",\"mode\":");
+  j += hotspot ? F("\"hotspot\"") : F("\"network\"");
+  j += F(",\"reason\":");
+  j += portalWhy == PORTAL_NO_WIFI ? F("\"no_wifi\"") : F("\"asked\"");
+  j += F(",\"uptime\":");
+  j += millis() / 1000;
+  j += F(",\"heap\":");
+  j += ESP.getFreeHeap();
+  j += F(",\"time\":");
+  j += js(localTimeText());
+  j += F(",\"wiring\":");
+  j += cfg.wiring;
+  j += F(",\"wifi\":{\"ssid\":");
+  j += js(cfg.wifiSsid);
+  j += F(",\"hasPass\":");
+  j += jb(cfg.wifiPass.length());
+  j += F(",\"connected\":");
+  j += jb(joined);
+  j += F(",\"ip\":");
+  j += js(joined ? WiFi.localIP().toString() : String());
+  j += F(",\"rssi\":");
+  j += joined ? String(WiFi.RSSI()) : String(F("null"));
+  j += F("},\"ap\":{\"ssid\":");
+  j += js(cfg.apSsid);
+  j += F("},\"overall\":");
+  j += js(statusName(overallStatus));
+  j += F(",\"lastCheck\":");
+  j += lastCheckAt ? String((millis() - lastCheckAt) / 1000) : String(F("null"));
+  j += F(",\"every\":");
+  j += cfg.checkEverySec;
+  j += F(",\"devices\":[");
+  bool first = true;
   for (uint8_t i = 0; i < MAX_DEVICES; i++) {
     const Device& d = cfg.dev[i];
     if (d.url.isEmpty()) continue;
-    n++;
-    Status s = d.enabled ? lastStatus[i] : ST_UNKNOWN;
-    b += "<tr><td><b>" + esc(d.name) + "</b></td><td style=\"color:" + statusColor(s) + "\">" + (d.enabled ? statusName(s) : "off") +
-         "</td><td class=note>" + esc(d.enabled ? lastDetail[i] : String("not monitored")) + "</td></tr>";
+    if (!first) j += ',';
+    first = false;
+    j += F("{\"name\":");
+    j += js(d.name);
+    j += F(",\"url\":");
+    j += js(d.url);
+    j += F(",\"on\":");
+    j += jb(d.enabled);
+    j += F(",\"kind\":");
+    j += d.kind;
+    j += F(",\"slow\":");
+    j += d.slowMs;
+    j += F(",\"status\":");
+    j += js(d.enabled ? statusName(lastStatus[i]) : "off");
+    j += F(",\"detail\":");
+    j += js(d.enabled ? lastDetail[i] : String());
+    j += '}';
   }
-  if (!n) b += F("<tr><td>No devices saved.</td></tr>");
-  b += F("</table>");
-  return b;
-}
-
-static void handleRoot() {
-  if (!allowed()) return;
-  lastHit = millis();
-  if (server.hasArg("scan")) scanNetworks();
-  String b;
-  b.reserve(7000);
-  b += F("<h1>SkopGO HealthMon</h1>");
-  if (notice.length()) { b += "<div class=msg>" + esc(notice) + "</div>"; notice = ""; }
-  b += "<p class=note>Firmware " FW_VERSION " &middot; Wi-Fi: " + staText() + "</p>";
-  b += statusSection();
-
-  b += F("<form method=post action=/save>");
-
-  b += F("<h2>Wi-Fi</h2><label>Network name</label><input name=ssid list=nets autocomplete=off value=\"");
-  b += esc(cfg.wifiSsid) + F("\"><datalist id=nets>") + scanOptions + F("</datalist>");
-  b += F("<p class=note><a href=\"/?scan=1\">Scan for networks again</a></p>");
-  b += F("<label>Password</label><input name=pass type=password autocomplete=off placeholder=\"Leave blank to keep the saved one\">");
-
-  b += F("<h2>Setup hotspot</h2><p class=note>The network this setup runs on. Changes apply at the next setup.</p>");
-  b += F("<label>Hotspot name</label><input name=ap_ssid maxlength=32 value=\"") + esc(cfg.apSsid) + F("\">");
-  b += F("<label>Hotspot password (8 or more characters)</label><input name=ap_pass type=password minlength=8 placeholder=\"Leave blank to keep the saved one\">");
-
-  b += F("<h2>Monitored devices</h2><p class=note>Ticked devices are checked. An empty URL removes the row. "
-         "Check: <b>OK/ALARM text</b> for JOTA2; <b>web page</b> for sites (HTTP &lt; 400 is fine; above the slow limit in ms is an alarm, 0 = none); "
-         "<b>JSON status</b> for answers like {\"status\":\"ok\"}.</p><table>");
-  b += F("<tr><td class=note>On</td><td class=note>Name</td><td class=note>URL</td><td class=note>Check</td><td class=note>Slow ms</td></tr>");
-  for (uint8_t i = 0; i < MAX_DEVICES; i++) {
-    const Device& d = cfg.dev[i];
-    String n(i);
-    b += "<tr><td><input type=checkbox name=d" + n + "_on" + (d.enabled ? " checked" : "") + "></td>";
-    b += "<td style=\"width:30%\"><input name=d" + n + "_name maxlength=24 value=\"" + esc(d.name) + "\"></td>";
-    b += "<td><input name=d" + n + "_url placeholder=\"http://10.2.1.5:8000/api/monitor\" value=\"" + esc(d.url) + "\"></td>";
-    b += "<td><select name=d" + n + "_kind>";
-    for (uint8_t k = 0; k < CK_COUNT; k++)
-      b += "<option value=" + String(k) + (d.kind == k ? " selected" : "") + ">" + checkKindName(k) + "</option>";
-    b += "</select></td><td style=\"width:70px\"><input name=d" + n + "_slow type=number min=0 max=60000 value=\"" + String(d.slowMs) + "\"></td></tr>";
+  j += F("],\"kinds\":[");
+  for (uint8_t k = 0; k < CK_COUNT; k++) {
+    if (k) j += ',';
+    j += js(checkKindName(k));
   }
-  b += F("</table>");
-
-  b += F("<h2>Display</h2><label>Brightness (0 to 15)</label><input name=bright type=number min=0 max=15 value=\"");
-  b += String(cfg.brightness) + F("\"><label>Image rotation</label><select name=rotation>");
-  {
-    static const int16_t ROT[] = {0, 90, 180, -90};
-    static const char* const ROT_LABEL[] = {"0\xC2\xB0 (as built)", "90\xC2\xB0 clockwise", "180\xC2\xB0", "-90\xC2\xB0 (counter-clockwise)"};
-    for (uint8_t i = 0; i < 4; i++)
-      b += "<option value=" + String(ROT[i]) + (cfg.rotation == ROT[i] ? " selected" : "") + ">" + ROT_LABEL[i] + "</option>";
-  }
-  b += F("</select><label>Check every (seconds)</label><input name=every type=number min=5 max=3600 value=\"");
-  b += String(cfg.checkEverySec) + F("\">");
-
-  b += F("<h2>Updates</h2><label><input type=checkbox name=auto_update");
-  b += cfg.autoUpdate ? F(" checked") : F("");
-  b += F("> Update automatically once a day</label><label>At (hour)</label><select name=hour>");
-  for (uint8_t h = 0; h < 24; h++) {
-    char lbl[8];
-    snprintf(lbl, sizeof(lbl), "%02u:00", h);
-    b += "<option value=" + String(h) + (h == cfg.updateHour ? " selected" : "") + ">" + lbl + "</option>";
-  }
-  b += F("</select><label>Time zone</label><select name=tz>");
+  j += F("],\"display\":{\"bright\":");
+  j += cfg.brightness;
+  j += F(",\"rotation\":");
+  j += cfg.rotation;
+  j += F("},\"updates\":{\"auto\":");
+  j += jb(cfg.autoUpdate);
+  j += F(",\"hour\":");
+  j += cfg.updateHour;
+  j += F(",\"tz\":");
+  j += js(cfg.tz);
+  j += F(",\"last\":");
+  j += js(updateLastResult());
+  j += F("},\"tzs\":[");
   for (uint8_t i = 0; i < TZ_COUNT; i++) {
-    b += "<option value=\"" + esc(TZ_OPTIONS[i].posix) + "\"" + (cfg.tz == TZ_OPTIONS[i].posix ? " selected" : "") + ">" + TZ_OPTIONS[i].label + "</option>";
+    if (i) j += ',';
+    j += F("{\"label\":");
+    j += js(TZ_OPTIONS[i].label);
+    j += F(",\"posix\":");
+    j += js(TZ_OPTIONS[i].posix);
+    j += '}';
   }
-  b += F("</select><p class=note>Last check: ");
-  b += esc(updateLastResult()) + F("</p>");
-
-  b += F("<p><button type=submit>Save</button></p></form>");
-
-  b += F("<h2>Actions</h2>");
-  b += F("<form method=post action=/test style=\"display:inline\"><button>Check devices now</button></form>");
-  b += F("<form method=post action=/update-now style=\"display:inline\"><button>Update now</button></form>");
-  b += hotspot ? F("<form method=post action=/restart style=\"display:inline\"><button>Finish and restart</button></form>")
-               : F("<form method=post action=/restart style=\"display:inline\"><button>Restart</button></form>");
-  b += F("<p class=note>Update now installs the latest release from GitHub when it's newer (needs the Wi-Fi above). ");
-  b += F("<a href=\"/firmware\">Upload a firmware file</a> to install a .bin by hand.</p>");
-  if (hotspot) b += F("<p class=note>With no page opened for 10 minutes, the device restarts and goes back to monitoring.</p>");
-  else b += F("<p class=note>This page asks for user <b>admin</b> and the setup hotspot password.</p>");
-  sendPage(b);
+  j += F("]}");
+  return j;
 }
 
-static void redirectHome() {
-  server.sendHeader("Location", "/", true);
-  server.send(303, "text/plain", "");
+static void handleState() {
+  if (!guard()) return;
+  sendJson(200, stateJson());
 }
 
-static void handleSave() {
-  if (!allowed()) return;
-  lastHit = millis();
-  String err;
+// ---------------------------------------------------------------- Wi-Fi while the hotspot is open
+// While the router can't be joined, the search for it makes the hotspot change channel and drop its guests. So the
+// search pauses while someone is on the hotspot, and starts again when they leave or save a network.
+static bool staTrying = false;
+static uint32_t staSince = 0;
+
+static void staBegin() {
+  staTrying = false;
+  if (cfg.wifiSsid.isEmpty()) return;
+  WiFi.begin(cfg.wifiSsid.c_str(), cfg.wifiPass.c_str());
+  staTrying = true;
+  staSince = millis();
+}
+
+static void portalWifi() {
+  static uint32_t lastLook = 0;
+  uint32_t now = millis();
+  if (now - lastLook < 1000) return;
+  lastLook = now;
+  bool joined = WiFi.status() == WL_CONNECTED;
+  uint8_t guests = WiFi.softAPgetStationNum();
+  if (portalWhy == PORTAL_NO_WIFI && joined && !guests && now - lastHit > BACK_ONLINE_MS) {
+    Serial.println(F("setup: Wi-Fi is back and nobody is using the hotspot, restarting into monitoring"));
+    ESP.restart();
+  }
+  if (!joined && staTrying && guests && now - staSince > 15000) {
+    WiFi.disconnect();
+    staTrying = false;
+    Serial.println(F("setup: pausing the search for the router while someone is on the hotspot"));
+  }
+  if (!staTrying && !guests && !joined) staBegin();
+}
+
+// ---------------------------------------------------------------- settings
+static void handlePassword() {
+  if (!guard(true)) return;
+  String fresh = server.arg("new");
+  if (cfg.webHash.length() && !webPasswordOk(server.arg("current"))) { fail(400, F("The current password is wrong.")); return; }
+  if (fresh.length() < MIN_PASSWORD) { fail(400, F("Use at least 6 characters.")); return; }
+  if (fresh.length() > 64) { fail(400, F("Use at most 64 characters.")); return; }
+  setWebPassword(fresh);
+  if (!settingsSave()) { fail(500, F("Could not write the settings file.")); return; }
+  endSessions(current);                           // other browsers sign in again
+  ok(F("Password saved."));
+}
+
+static void handleScan() {
+  if (!guard()) return;
+  int n = WiFi.scanNetworks();
+  String ssid[20];
+  int rssi[20];
+  bool open[20];
+  uint8_t count = 0;
+  for (int i = 0; i < n; i++) {
+    String s = WiFi.SSID(i);
+    if (s.isEmpty()) continue;
+    int at = -1;
+    for (uint8_t k = 0; k < count; k++) if (ssid[k] == s) at = k;
+    if (at >= 0) { if (WiFi.RSSI(i) > rssi[at]) rssi[at] = WiFi.RSSI(i); continue; }
+    if (count == 20) continue;
+    ssid[count] = s;
+    rssi[count] = WiFi.RSSI(i);
+    open[count] = WiFi.encryptionType(i) == ENC_TYPE_NONE;
+    count++;
+  }
+  WiFi.scanDelete();
+  String j = F("{\"ok\":true,\"nets\":[");
+  bool used[20] = {false};
+  for (uint8_t out = 0; out < count; out++) {     // strongest first
+    int best = -1;
+    for (uint8_t k = 0; k < count; k++) if (!used[k] && (best < 0 || rssi[k] > rssi[best])) best = k;
+    used[best] = true;
+    if (out) j += ',';
+    j += F("{\"ssid\":");
+    j += js(ssid[best]);
+    j += F(",\"rssi\":");
+    j += rssi[best];
+    j += F(",\"open\":");
+    j += jb(open[best]);
+    j += '}';
+  }
+  j += F("]}");
+  sendJson(200, j);
+}
+
+static void handleWifi() {
+  if (!guard()) return;
   String ssid = server.arg("ssid");
   ssid.trim();
   String pass = server.arg("pass");
-  String apSsid = server.arg("ap_ssid");
-  apSsid.trim();
-  String apPass = server.arg("ap_pass");
-  if (apSsid.isEmpty()) err += "The hotspot needs a name. ";
-  if (apPass.length() && apPass.length() < 8) err += "The hotspot password needs 8 or more characters. ";
-
-  Device devs[MAX_DEVICES];
-  for (uint8_t i = 0; i < MAX_DEVICES; i++) {
-    String n(i);
-    String url = server.arg("d" + n + "_url");
-    url.trim();
-    if (url.isEmpty()) continue;
-    if (!url.startsWith("http://") && !url.startsWith("https://")) err += "Device " + String(i + 1) + ": the URL must start with http:// or https://. ";
-    devs[i].url = url;
-    devs[i].name = server.arg("d" + n + "_name");
-    devs[i].name.trim();
-    if (devs[i].name.isEmpty()) devs[i].name = "Device " + String(i + 1);
-    devs[i].enabled = server.hasArg("d" + n + "_on");
-    devs[i].kind = constrain(server.arg("d" + n + "_kind").toInt(), 0, CK_COUNT - 1);
-    devs[i].slowMs = constrain(server.arg("d" + n + "_slow").toInt(), 0, 60000);
-  }
-  if (err.length()) {
-    notice = "Not saved. " + err;
-    redirectHome();
-    return;
-  }
-
-  bool wifiChanged = ssid != cfg.wifiSsid || pass.length();
+  if (ssid.isEmpty()) { fail(400, F("Type or pick a network name.")); return; }
+  if (ssid.length() > 32) { fail(400, F("Network names have at most 32 characters.")); return; }
+  if (pass.length() > 64) { fail(400, F("Wi-Fi passwords have at most 64 characters.")); return; }
   if (ssid != cfg.wifiSsid) cfg.wifiPass = pass;          // a new network: the typed password (blank = open network)
   else if (pass.length()) cfg.wifiPass = pass;
   cfg.wifiSsid = ssid;
-  cfg.apSsid = apSsid;
-  if (apPass.length()) cfg.apPass = apPass;
-  for (uint8_t i = 0; i < MAX_DEVICES; i++) cfg.dev[i] = devs[i];
-  cfg.brightness = constrain(server.arg("bright").toInt(), 0, 15);
-  if (server.hasArg("rotation")) cfg.rotation = rotationDegrees(server.arg("rotation").toInt());
-  cfg.checkEverySec = constrain(server.arg("every").toInt(), 5, 3600);
-  cfg.autoUpdate = server.hasArg("auto_update");
-  cfg.updateHour = constrain(server.arg("hour").toInt(), 0, 23);
-  if (server.arg("tz").length()) cfg.tz = server.arg("tz");
-
-  notice = settingsSave() ? "Saved." : "Could not write the settings file.";
-  if (!hotspot) fileUpdater.updateCredentials(WEB_USER, cfg.apPass);
-  displaySetBrightness(cfg.brightness);
-  displaySetRotation(cfg.rotation);
-  timeSetup();
-  if (wifiChanged && cfg.wifiSsid.length()) {
+  if (!settingsSave()) { fail(500, F("Could not write the settings file.")); return; }
+  if (hotspot) {
+    staBegin();
+  } else {
     WiFi.disconnect();
     WiFi.begin(cfg.wifiSsid.c_str(), cfg.wifiPass.c_str());
-    notice += " Joining " + cfg.wifiSsid + "…";
   }
-  redirectHome();
+  ok("Saved. Joining " + ssid + "…");
 }
 
-static void handleTest() {
-  if (!allowed()) return;
-  lastHit = millis();
-  String b = F("<h1>Device check</h1><p class=note>Wi-Fi: ");
-  b += staText() + F("</p><table class=st>");
-  uint8_t n = 0;
-  for (uint8_t i = 0; i < MAX_DEVICES; i++) {
-    const Device& d = cfg.dev[i];
-    if (d.url.isEmpty()) continue;
-    n++;
-    String detail;
-    Status s = d.enabled ? checkDevice(d, detail) : ST_UNKNOWN;
-    if (!d.enabled) detail = "not monitored";
-    b += "<tr><td><b>" + esc(d.name) + "</b><br><span class=note>" + esc(d.url) + "</span></td><td>" + statusName(s) + "</td><td class=note>" + esc(detail) + "</td></tr>";
+static void handleHotspot() {
+  if (!guard()) return;
+  String name = server.arg("ap_ssid");
+  name.trim();
+  String pass = server.arg("ap_pass");
+  if (name.isEmpty() || name.length() > 32) { fail(400, F("The hotspot name needs 1 to 32 characters.")); return; }
+  if (pass.length() && (pass.length() < 8 || pass.length() > 63)) { fail(400, F("The hotspot password needs 8 to 63 characters.")); return; }
+  cfg.apSsid = name;
+  if (pass.length()) cfg.apPass = pass;
+  if (!settingsSave()) { fail(500, F("Could not write the settings file.")); return; }
+  ok(hotspot ? F("Saved. The hotspot uses it from its next opening.") : F("Saved."));
+}
+
+static void handleDevices() {
+  if (!guard()) return;
+  int n = constrain(server.arg("n").toInt(), 0, MAX_DEVICES);
+  Device devs[MAX_DEVICES];
+  uint8_t count = 0;
+  for (int i = 0; i < n; i++) {
+    String p = "d" + String(i) + "_";
+    String url = server.arg(p + "url");
+    url.trim();
+    if (url.isEmpty()) continue;
+    if (!url.startsWith("http://") && !url.startsWith("https://")) {
+      fail(400, "Device " + String(i + 1) + ": the URL must start with http:// or https://");
+      return;
+    }
+    Device& d = devs[count++];
+    d.url = url;
+    d.name = server.arg(p + "name");
+    d.name.replace("|", "");
+    d.name.trim();
+    d.name = d.name.substring(0, 24);
+    if (d.name.isEmpty()) d.name = "Device " + String(count);
+    d.enabled = server.arg(p + "on") == "1";
+    d.kind = constrain(server.arg(p + "kind").toInt(), 0, CK_COUNT - 1);
+    d.slowMs = d.kind == CK_WEB ? constrain(server.arg(p + "slow").toInt(), 0, 60000) : 0;
   }
-  if (!n) b += F("<tr><td>No devices saved.</td></tr>");
-  b += F("</table><p><a href=\"/\">Back to settings</a></p>");
-  sendPage(b);
+  for (uint8_t i = 0; i < MAX_DEVICES; i++) {
+    cfg.dev[i] = devs[i];
+    lastStatus[i] = ST_UNKNOWN;
+    lastDetail[i] = "";
+  }
+  if (!settingsSave()) { fail(500, F("Could not write the settings file.")); return; }
+  if (!hotspot) requestCheck();
+  ok(F("Devices saved."));
+}
+
+static void handleDisplay() {
+  if (!guard()) return;
+  cfg.brightness = constrain(server.arg("bright").toInt(), 0, 15);
+  cfg.rotation = rotationDegrees(server.arg("rotation").toInt());
+  cfg.checkEverySec = constrain(server.arg("every").toInt(), 5, 3600);
+  displaySetBrightness(cfg.brightness);
+  displaySetRotation(cfg.rotation);
+  if (!settingsSave()) { fail(500, F("Could not write the settings file.")); return; }
+  ok(F("Display saved."));
+}
+
+static void handleUpdates() {
+  if (!guard()) return;
+  cfg.autoUpdate = server.arg("auto") == "1";
+  cfg.updateHour = constrain(server.arg("hour").toInt(), 0, 23);
+  String tz = server.arg("tz");
+  for (uint8_t i = 0; i < TZ_COUNT; i++) if (tz == TZ_OPTIONS[i].posix) cfg.tz = tz;
+  timeSetup();
+  if (!settingsSave()) { fail(500, F("Could not write the settings file.")); return; }
+  ok(F("Update settings saved."));
+}
+
+static void handleWiring() {
+  if (!guard()) return;
+  long w = server.arg("wiring").toInt();
+  if (w != WIRING_SOLDERED && w != WIRING_WIRED) { fail(400, F("Unknown wiring.")); return; }
+  cfg.wiring = w;
+  if (!settingsSave()) { fail(500, F("Could not write the settings file.")); return; }
+  pendingRestart = true;
+  pendingAt = millis();
+  ok(F("Saved. Restarting to use it…"));
+}
+
+// ---------------------------------------------------------------- actions
+static void handleCheck() {
+  if (!guard()) return;
+  runCheck();
+  ok(F("Checked."));
+}
+
+static void handleShowIp() {
+  if (!guard()) return;
+  showIp();
+  ok();
 }
 
 static void handleUpdateNow() {
-  if (!allowed()) return;
-  lastHit = millis();
+  if (!guard()) return;
+  if (WiFi.status() != WL_CONNECTED) { fail(400, F("Not connected to Wi-Fi.")); return; }
   pendingUpdate = true;
   pendingAt = millis();
-  sendPage(F("<h1>Checking for an update…</h1><p>If a newer release exists it's installed and the device restarts "
-             "into monitoring (the display shows a down arrow meanwhile). Otherwise this page goes back to the settings.</p>"
-             "<meta http-equiv=refresh content=\"20;url=/\">"));
+  ok(F("Checking GitHub. If a newer release exists it's installed and the board restarts."));
 }
 
 static void handleRestart() {
-  if (!allowed()) return;
+  if (!guard()) return;
   pendingRestart = true;
   pendingAt = millis();
-  sendPage(hotspot ? F("<h1>Restarting</h1><p>The device goes back to monitoring. You can leave this hotspot.</p>")
-                   : F("<h1>Restarting</h1><p>Back in about 20 seconds.</p><meta http-equiv=refresh content=\"20;url=/\">"));
+  ok(F("Restarting…"));
 }
 
+static void handleFactory() {
+  if (!guard()) return;
+  if (server.arg("confirm") != "ERASE") { fail(400, F("Type ERASE to confirm.")); return; }
+  pendingFactory = true;
+  pendingAt = millis();
+  ok(F("Erasing every setting…"));
+}
+
+// A firmware file sent from the page. The session is checked when the upload starts: headers come before the file.
+static bool uploadAllowed = false;
+static String uploadError;
+
+static String updaterError() {
+  String e = Update.getErrorString();
+  return e.length() ? e : String(F("unknown error"));
+}
+
+static void firmwareUpload() {
+  HTTPUpload& up = server.upload();
+  if (up.status == UPLOAD_FILE_START) {
+    uploadError = "";
+    uploadAllowed = fromThisPage() && findSession() >= 0 && cfg.webHash.length();
+    if (!uploadAllowed) return;
+    lastHit = millis();
+    Serial.printf("firmware: receiving %s\n", up.filename.c_str());
+    displayShow(ARROW_DOWN);
+    WiFiUDP::stopAll();
+    uint32_t space = (ESP.getFreeSketchSpace() - 0x1000) & 0xFFFFF000;
+    if (!Update.begin(space, U_FLASH)) uploadError = "Could not start: " + updaterError();
+  } else if (up.status == UPLOAD_FILE_WRITE) {
+    if (uploadAllowed && uploadError.isEmpty() && Update.write(up.buf, up.currentSize) != up.currentSize)
+      uploadError = "Write failed: " + updaterError();
+  } else if (up.status == UPLOAD_FILE_END) {
+    if (uploadAllowed && uploadError.isEmpty() && !Update.end(true)) uploadError = "Not installed: " + updaterError();
+  } else if (up.status == UPLOAD_FILE_ABORTED) {
+    if (uploadAllowed) Update.end();
+    uploadError = F("The upload was cut off.");
+  }
+  delay(0);
+}
+
+static void firmwareDone() {
+  if (!uploadAllowed) { fail(401, F("Please sign in"), "login"); return; }
+  if (uploadError.length()) { fail(400, uploadError); return; }
+  Serial.println(F("firmware: installed, restarting"));
+  pendingRestart = true;
+  pendingAt = millis();
+  ok(F("Installed. Restarting…"));
+}
+
+static void handleNotFound() {
+  if (hotspot) {                                          // captive portal: everything leads to the page
+    server.sendHeader(F("Location"), F("http://192.168.4.1/"), true);
+    server.send(302, F("text/plain"), "");
+    return;
+  }
+  fail(404, F("Not found"));
+}
+
+// ---------------------------------------------------------------- serving
 void webBegin(bool setupHotspot) {
   hotspot = setupHotspot;
-  server.on("/", HTTP_GET, handleRoot);
-  server.on("/save", HTTP_POST, handleSave);
-  server.on("/test", HTTP_POST, handleTest);
-  server.on("/update-now", HTTP_POST, handleUpdateNow);
-  server.on("/restart", HTTP_POST, handleRestart);
-  if (hotspot) {
-    fileUpdater.setup(&server, "/firmware");
-    dns.start(53, "*", IPAddress(192, 168, 4, 1));
-    server.onNotFound([]() {                                // captive portal: everything leads to the settings
-      server.sendHeader("Location", "http://192.168.4.1/", true);
-      server.send(302, "text/plain", "");
-    });
-  } else {
-    fileUpdater.setup(&server, "/firmware", WEB_USER, cfg.apPass);
-    server.onNotFound([]() { server.send(404, "text/plain", "Not found"); });
+  if (!serverStarted) {
+    server.collectHeaders("Cookie", "X-HM");
+    server.on("/", HTTP_GET, handlePage);
+    server.on("/api/info", HTTP_GET, handleInfo);
+    server.on("/api/login", HTTP_POST, handleLogin);
+    server.on("/api/logout", HTTP_POST, handleLogout);
+    server.on("/api/state", HTTP_GET, handleState);
+    server.on("/api/password", HTTP_POST, handlePassword);
+    server.on("/api/scan", HTTP_GET, handleScan);
+    server.on("/api/wifi", HTTP_POST, handleWifi);
+    server.on("/api/hotspot", HTTP_POST, handleHotspot);
+    server.on("/api/devices", HTTP_POST, handleDevices);
+    server.on("/api/display", HTTP_POST, handleDisplay);
+    server.on("/api/updates", HTTP_POST, handleUpdates);
+    server.on("/api/wiring", HTTP_POST, handleWiring);
+    server.on("/api/check", HTTP_POST, handleCheck);
+    server.on("/api/show-ip", HTTP_POST, handleShowIp);
+    server.on("/api/update-now", HTTP_POST, handleUpdateNow);
+    server.on("/api/restart", HTTP_POST, handleRestart);
+    server.on("/api/factory", HTTP_POST, handleFactory);
+    server.on("/api/firmware", HTTP_POST, firmwareDone, firmwareUpload);
+    server.onNotFound(handleNotFound);
+    server.begin();
+    serverStarted = true;
   }
-  server.begin();
+  if (hotspot) dns.start(53, "*", IPAddress(192, 168, 4, 1));
   lastHit = millis();
 }
 
@@ -335,38 +592,38 @@ void webPoll() {
   uint32_t now = millis();
   if (pendingUpdate && now - pendingAt > 500) {
     pendingUpdate = false;
-    notice = updateNow();                                   // restarts the board when it installs
-    Serial.println(notice);
+    Serial.println(updateNow());                            // restarts the board when it installs
   }
   if (pendingRestart && now - pendingAt > 1000) ESP.restart();
+  if (pendingFactory && now - pendingAt > 1000) factoryReset();
   busy = false;
 }
 
-void portalRun() {
-  Serial.println("setup: starting the portal");
+void portalRun(PortalReason why) {
+  portalWhy = why;
+  Serial.println(why == PORTAL_NO_WIFI ? F("setup: no Wi-Fi, opening the setup hotspot") : F("setup: opening the setup hotspot"));
   consoleInPortal = true;
-  displayShow(WIFI_ICON);
 
   WiFi.persistent(false);
   WiFi.mode(WIFI_AP_STA);
   WiFi.softAPConfig(IPAddress(192, 168, 4, 1), IPAddress(192, 168, 4, 1), IPAddress(255, 255, 255, 0));
   WiFi.softAP(cfg.apSsid.c_str(), cfg.apPass.length() >= 8 ? cfg.apPass.c_str() : nullptr);
-  if (cfg.wifiSsid.length()) WiFi.begin(cfg.wifiSsid.c_str(), cfg.wifiPass.c_str());
-  scanNetworks();
+  staBegin();
   timeSetup();
 
   webBegin(true);
   Serial.printf("setup: hotspot \"%s\", open http://192.168.4.1\n", cfg.apSsid.c_str());
   consoleBegin();
+  showIp();                                                 // 192.168.4.1 rolls by once, then the Wi-Fi symbol
 
   while (true) {
     webPoll();
     consolePoll();
     buttonPoll();
+    portalWifi();
     if (!displayScrolling()) displayShow(WIFI_ICON);
-    uint32_t now = millis();
-    if (cfg.wifiSsid.length() && now - lastHit > IDLE_RESTART_MS) {
-      Serial.println("setup: idle, restarting into monitoring");
+    if (cfg.wifiSsid.length() && millis() - lastHit > IDLE_RESTART_MS) {
+      Serial.println(F("setup: idle, restarting into monitoring"));
       ESP.restart();
     }
     delay(2);

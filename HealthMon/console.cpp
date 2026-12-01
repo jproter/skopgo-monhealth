@@ -3,7 +3,6 @@
 //
 // It never blocks the main loop: each line typed is handled by the menu state it was typed in.
 #include <ESP8266WiFi.h>
-#include <LittleFS.h>
 #include "app.h"
 
 bool consoleLog = false;               // print every check as it happens
@@ -14,9 +13,9 @@ enum Menu : uint8_t {
   M_WIFI, M_WIFI_PICK, A_SSID, A_PASS,
   M_AP, A_AP_NAME, A_AP_PASS,
   M_DEVS, M_DEV, A_DEV_URL, A_DEV_NAME, A_DEV_KIND, A_DEV_SLOW,
-  M_DISPLAY, A_BRIGHT, A_EVERY, A_ROT,
+  M_DISPLAY, A_BRIGHT, A_EVERY, A_ROT, A_WIRING,
   M_UPD, A_HOUR, A_TZ,
-  A_FACTORY,
+  A_FACTORY, A_WEBPASS,
 };
 
 static Menu menu = M_MAIN;
@@ -98,6 +97,8 @@ static void checkAll() {
 static void printStatus() {
   Serial.printf("  Firmware   %s\n", FW_VERSION);
   Serial.printf("  Mode       %s\n", consoleInPortal ? "setup hotspot open" : "monitoring");
+  Serial.printf("  Wiring     %s\n", wiringName(cfg.wiring));
+  Serial.printf("  Page       password %s\n", cfg.webHash.length() ? "set" : "not set yet (the next sign-in sets one)");
   Serial.printf("  Wi-Fi      %s\n", wifiLine().c_str());
   if (WiFi.status() == WL_CONNECTED) Serial.printf("  Signal     %d dBm\n", WiFi.RSSI());
   Serial.printf("  Time       %s\n", localTimeText().c_str());
@@ -128,6 +129,7 @@ static void draw() {
       item(9, consoleInPortal ? "Setup hotspot is open" : "Open the setup hotspot now");
       item(10, "Restart");
       item(11, "Factory reset");
+      item(12, String("Settings page password: ") + (cfg.webHash.length() ? "set (remove it)" : "not set yet"));
       Serial.print(F("Choose: "));
       break;
 
@@ -239,6 +241,7 @@ static void draw() {
       item(1, "Brightness: " + String(cfg.brightness) + " (0 to 15)");
       item(2, "Check every: " + String(cfg.checkEverySec) + " s");
       item(3, "Image rotation: " + String(cfg.rotation) + " degrees");
+      item(4, String("Wiring: ") + wiringName(cfg.wiring));
       item(0, "Back");
       Serial.print(F("Choose: "));
       break;
@@ -249,6 +252,13 @@ static void draw() {
       item(2, "90 degrees clockwise");
       item(3, "180 degrees");
       item(4, "-90 degrees (counter-clockwise)");
+      Serial.print(F("Choose (Enter = keep it): "));
+      break;
+
+    case A_WIRING:
+      Serial.println(F(" How is the display module connected? (the board restarts)"));
+      item(1, wiringName(WIRING_SOLDERED));
+      item(2, wiringName(WIRING_WIRED));
       Serial.print(F("Choose (Enter = keep it): "));
       break;
 
@@ -286,6 +296,10 @@ static void draw() {
 
     case A_FACTORY:
       Serial.print(F("Erase every setting and restart? Type YES to confirm: "));
+      break;
+
+    case A_WEBPASS:
+      Serial.print(F("Remove the settings page's password? The next sign-in sets a new one. Type YES to confirm: "));
       break;
   }
 }
@@ -335,6 +349,10 @@ static void handle(String in) {
           return;
         case 10: Serial.println(F("  Restarting...")); delay(100); ESP.restart(); return;
         case 11: go(A_FACTORY); return;
+        case 12:
+          if (cfg.webHash.isEmpty()) { Serial.println(F("  There's no password: the next sign-in sets one.")); draw(); return; }
+          go(A_WEBPASS);
+          return;
       }
       bad(); return;
 
@@ -478,6 +496,7 @@ static void handle(String in) {
       if (num && n == 1) { go(A_BRIGHT); return; }
       if (num && n == 2) { go(A_EVERY); return; }
       if (num && n == 3) { go(A_ROT); return; }
+      if (num && n == 4) { go(A_WIRING); return; }
       bad(); return;
 
     case A_ROT: {
@@ -486,6 +505,19 @@ static void handle(String in) {
       if (!parseInt(t, 1, 4, n)) { Serial.println(F("  1 to 4.")); draw(); return; }
       cfg.rotation = ROT[n - 1]; displaySetRotation(cfg.rotation); save();
       go(M_DISPLAY);
+      return;
+    }
+
+    case A_WIRING: {
+      if (t.isEmpty()) { go(M_DISPLAY); return; }
+      if (!parseInt(t, 1, 2, n)) { Serial.println(F("  1 or 2.")); draw(); return; }
+      uint8_t w = n == 1 ? WIRING_SOLDERED : WIRING_WIRED;
+      if (w == cfg.wiring) { go(M_DISPLAY); return; }
+      cfg.wiring = w;
+      save();
+      Serial.println(F("  Restarting to use it..."));
+      delay(100);
+      ESP.restart();
       return;
     }
 
@@ -525,13 +557,19 @@ static void handle(String in) {
       bad(); return;
 
     case A_FACTORY:
-      if (t == "YES") {
-        LittleFS.remove("/settings.txt");
-        Serial.println(F("  Settings erased. Restarting..."));
-        delay(100);
-        ESP.restart();
-      }
+      if (t == "YES") factoryReset();
       Serial.println(F("  Nothing erased."));
+      go(M_MAIN);
+      return;
+
+    case A_WEBPASS:
+      if (t == "YES") {
+        setWebPassword("");
+        save();
+        Serial.println(F("  Password removed. Sign in with an empty password and choose a new one."));
+      } else {
+        Serial.println(F("  Password kept."));
+      }
       go(M_MAIN);
       return;
   }
