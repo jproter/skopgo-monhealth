@@ -6,6 +6,7 @@
 //
 // The top-right LED lights while a check runs and for 0.3 s after it.
 // Press Flash in the first 3 s after power-up (while the top-right LED is lit) to open the setup portal.
+// The serial console (115200 baud) is always listening: type help.
 // Wiring and setup: README.md.
 
 #include <ESP8266WiFi.h>
@@ -18,7 +19,9 @@ static const uint32_t FLASH_ON_MS     = 2000;
 static const uint32_t FLASH_OFF_MS    = 500;
 static const uint32_t CHECK_LED_MS    = 300;
 
-static Status   status        = ST_UNKNOWN;
+Status   overallStatus = ST_UNKNOWN;
+Status   lastStatus[MAX_DEVICES];
+String   lastDetail[MAX_DEVICES];
 static uint32_t statusSince   = 0;     // the flash starts "on" when the status changes
 static uint32_t lastCheckAt   = 0;
 static bool     checkedOnce   = false;
@@ -30,7 +33,7 @@ static void render() {
   uint8_t frame[8] = {0};
   const uint8_t* shape = nullptr;
   bool flashes = false;
-  switch (status) {
+  switch (overallStatus) {
     case ST_OK:    shape = SMILEY; break;
     case ST_ALARM: shape = BELL; flashes = true; break;
     case ST_DOWN:  shape = EXCLAMATION; flashes = true; break;
@@ -52,19 +55,22 @@ static void runCheck() {
     if (!d.enabled || d.url.isEmpty()) continue;
     String detail;
     Status s = checkDevice(d, detail);
+    lastStatus[i] = s;
+    lastDetail[i] = detail;
     Serial.printf("check: %s -> %s (%s)\n", d.name.c_str(), statusName(s), detail.c_str());
     if (s == ST_DOWN) worst = ST_DOWN;
     else if (s == ST_ALARM && worst != ST_DOWN) worst = ST_ALARM;
     else if (s == ST_OK && worst == ST_UNKNOWN) worst = ST_OK;
     render();                                     // keep the flash going between devices
+    consolePoll();
   }
   checking = false;
   uint32_t now = millis();
   lastCheckAt = now;
   checkedOnce = true;
   checkLedUntil = now + CHECK_LED_MS;
-  if (worst != status) {
-    status = worst;
+  if (worst != overallStatus) {
+    overallStatus = worst;
     statusSince = now;
   }
 }
@@ -77,11 +83,13 @@ void setup() {
   displayInit(cfg.brightness);
   displayShow(CORNER);                            // the setup window (and the orientation check)
   pinMode(PIN_FLASH, INPUT_PULLUP);
+  consoleBegin();
 
   bool wantSetup = !saved || cfg.wifiSsid.isEmpty();
   uint32_t t0 = millis();
   while (!wantSetup && millis() - t0 < SETUP_WINDOW_MS) {
     if (digitalRead(PIN_FLASH) == LOW) wantSetup = true;
+    consolePoll();
     delay(10);
   }
   if (wantSetup) portalRun();                     // never returns
@@ -93,13 +101,14 @@ void setup() {
   WiFi.begin(cfg.wifiSsid.c_str(), cfg.wifiPass.c_str());
   timeSetup();
   t0 = millis();
-  while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000) delay(100);
+  while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000) { consolePoll(); delay(50); }
   Serial.printf("Wi-Fi: %s\n", WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString().c_str() : "not connected yet");
 }
 
 void loop() {
   if (!checkedOnce || millis() - lastCheckAt >= cfg.checkEverySec * 1000UL) runCheck();
   updateLoop();
+  consolePoll();
   render();
   delay(20);
 }

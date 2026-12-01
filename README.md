@@ -57,6 +57,31 @@ While the portal runs, the NodeMCU also joins the saved router, so *Check device
 
 Settings live in the board's flash (LittleFS) and survive updates.
 
+## Serial console
+
+The USB serial port (115200 baud) always takes commands: while monitoring, in the setup portal, and during start-up. Everything on the setup page can be done here too. Changes are saved straight away. Type `help` for the list.
+
+```bash
+arduino-cli monitor -p /dev/cu.usbserial-0001 -c baudrate=115200
+```
+
+| Command | What it does |
+|---|---|
+| `status` | Firmware, mode, Wi-Fi, time, overall result and each device's last result |
+| `show` | All settings (passwords show only as set or none) |
+| `set wifi <name>` / `set pass <password>` | Router to join and its password (`set pass` alone = open network); rejoins at once |
+| `set ap <name>` / `set appass <password>` | Setup hotspot name and password (8+ characters) |
+| `set bright <0-15>` / `set every <5-3600>` | Brightness, seconds between checks |
+| `set auto on\|off` / `set hour <0-23>` / `set tz <n\|POSIX>` | Automatic update, its hour, time zone (`tz` lists them) |
+| `dev` | List the devices |
+| `dev <n> url <url>` / `dev <n> name <name>` / `dev <n> on\|off` / `dev <n> clear` | Edit device 1–10 |
+| `scan` | Nearby Wi-Fi networks |
+| `check` | Ask every saved device now |
+| `update` | Install the latest release if it's newer |
+| `setup` | Open the setup hotspot now |
+| `restart` | Restart |
+| `factory confirm` | Erase all settings and restart |
+
 ## Updates
 
 Devices update from the releases of this repository (`jproter/skopgo-monhealth`). Once a day, at the chosen hour (default 03:00, New York time), each device:
@@ -107,5 +132,6 @@ At 115200 baud it logs each check, for example `check: JOTA2 -> ALARM (HTTP 503 
 | `HealthMon/monitor.cpp` | Asking one device and judging its answer |
 | `HealthMon/portal.cpp` | The setup hotspot and settings page |
 | `HealthMon/settings.cpp` | Saving and loading settings |
+| `HealthMon/console.cpp` | The serial console |
 | `HealthMon/updater.cpp` | Daily and manual updates from GitHub releases |
 | `HealthMon/version.h` | The firmware version |

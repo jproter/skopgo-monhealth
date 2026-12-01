@@ -57,3 +57,13 @@ String localTimeText();
 
 // ---------------------------------------------------------------- setup portal (portal.cpp)
 void portalRun();                      // never returns
+
+// ---------------------------------------------------------------- serial console (console.cpp)
+void consoleBegin();
+void consolePoll();                    // call often, in every loop that waits
+extern bool consoleInPortal;           // set by portalRun
+
+// ---------------------------------------------------------------- last results (HealthMon.ino)
+extern Status overallStatus;
+extern Status lastStatus[MAX_DEVICES];
+extern String lastDetail[MAX_DEVICES];

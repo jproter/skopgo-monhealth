@@ -15,6 +15,7 @@ static bool pendingUpdate = false, pendingRestart = false;
 static uint32_t pendingAt = 0;
 static String notice;
 static String scanOptions;
+bool consoleInPortal = false;
 
 static const uint32_t IDLE_RESTART_MS = 10UL * 60UL * 1000UL;   // no page opened for 10 min: back to monitoring
 
@@ -225,6 +226,7 @@ static void handleRestart() {
 
 void portalRun() {
   Serial.println("setup: starting the portal");
+  consoleInPortal = true;
   displayShow(WIFI_ICON);
 
   WiFi.persistent(false);
@@ -253,6 +255,7 @@ void portalRun() {
   while (true) {
     dns.processNextRequest();
     server.handleClient();
+    consolePoll();
     uint32_t now = millis();
     if (pendingUpdate && now - pendingAt > 500) {
       pendingUpdate = false;
