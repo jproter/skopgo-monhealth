@@ -13,7 +13,7 @@ enum Menu : uint8_t {
   M_MAIN,
   M_WIFI, M_WIFI_PICK, A_SSID, A_PASS,
   M_AP, A_AP_NAME, A_AP_PASS,
-  M_DEVS, M_DEV, A_DEV_URL, A_DEV_NAME,
+  M_DEVS, M_DEV, A_DEV_URL, A_DEV_NAME, A_DEV_KIND, A_DEV_SLOW,
   M_DISPLAY, A_BRIGHT, A_EVERY,
   M_UPD, A_HOUR, A_TZ,
   A_FACTORY,
@@ -74,8 +74,9 @@ static void listDevices() {
     const Device& d = cfg.dev[i];
     if (d.url.isEmpty()) continue;
     any = true;
-    Serial.printf(" %2u  %-16s %-5s %-6s %s\n", i + 1, d.name.c_str(), d.enabled ? "on" : "off",
-                  d.enabled ? statusName(lastStatus[i]) : "", d.url.c_str());
+    Serial.printf(" %2u  %-16s %-4s %-6s %-5s %s\n", i + 1, d.name.c_str(), d.enabled ? "on" : "off",
+                  d.enabled ? statusName(lastStatus[i]) : "", d.kind == CK_WEB ? "web" : d.kind == CK_JSON ? "json" : "text",
+                  d.url.c_str());
   }
   if (!any) Serial.println(F("     (no devices yet)"));
 }
@@ -188,7 +189,7 @@ static void draw() {
       break;
 
     case M_DEVS:
-      Serial.println(F(" Monitored devices        on/off  last   URL"));
+      Serial.println(F(" Monitored devices       on   last   check URL"));
       listDevices();
       Serial.println(F("  a  Add a device"));
       item(0, "Back");
@@ -201,9 +202,11 @@ static void draw() {
                     onOff(d.enabled), statusName(lastStatus[devIdx]), lastDetail[devIdx].c_str());
       item(1, "Rename");
       item(2, "Change the URL");
-      item(3, String("Monitored: ") + onOff(d.enabled) + " (switch)");
-      item(4, "Check it now");
-      item(5, "Remove");
+      item(3, String("Check type: ") + checkKindName(d.kind));
+      item(4, "Slow limit: " + (d.kind != CK_WEB ? String("only for web pages") : d.slowMs ? String(d.slowMs) + " ms" : String("none")));
+      item(5, String("Monitored: ") + onOff(d.enabled) + " (switch)");
+      item(6, "Check it now");
+      item(7, "Remove");
       item(0, "Back");
       Serial.print(F("Choose: "));
       break;
@@ -217,6 +220,18 @@ static void draw() {
     case A_DEV_NAME:
       if (adding) Serial.printf("Name (Enter = \"Device %d\"): ", devIdx + 1);
       else Serial.printf("New name (Enter = keep \"%s\"): ", cfg.dev[devIdx].name.c_str());
+      break;
+
+    case A_DEV_KIND:
+      Serial.println(F(" How is its answer judged?"));
+      item(1, "OK/ALARM text   200 OK = fine, ALARM or 503 = alarm (JOTA2)");
+      item(2, "Web page        HTTP below 400 = fine, 400 and up = down");
+      item(3, "JSON status     {\"status\":\"ok\"} = fine, \"degraded\" = alarm");
+      Serial.print(adding ? F("Choose (Enter = web page): ") : F("Choose (Enter = keep it): "));
+      break;
+
+    case A_DEV_SLOW:
+      Serial.print(F("Slower than how many ms is an alarm? (0 = no limit, Enter = 3000): "));
       break;
 
     case M_DISPLAY:
@@ -267,6 +282,22 @@ static void draw() {
 
 static void go(Menu m) { menu = m; draw(); }
 static void bad() { Serial.println(F("  Not an option.")); draw(); }
+
+static void go(Menu m);
+
+// The last step of adding or editing a device's check type.
+static void finishDevice() {
+  if (adding) {
+    cfg.dev[devIdx].enabled = true;
+    adding = false;
+    save();
+    Serial.printf("  Added %s (%s), monitored.\n", cfg.dev[devIdx].name.c_str(), checkKindName(cfg.dev[devIdx].kind));
+    go(M_DEVS);
+    return;
+  }
+  save();
+  go(M_DEV);
+}
 
 // ---------------------------------------------------------------- handling a typed line
 static void handle(String in) {
@@ -368,15 +399,20 @@ static void handle(String in) {
       if (num && n == 0) { go(M_DEVS); return; }
       if (num && n == 1) { adding = false; go(A_DEV_NAME); return; }
       if (num && n == 2) { adding = false; go(A_DEV_URL); return; }
-      if (num && n == 3) { cfg.dev[devIdx].enabled = !cfg.dev[devIdx].enabled; save(); draw(); return; }
+      if (num && n == 3) { adding = false; go(A_DEV_KIND); return; }
       if (num && n == 4) {
+        if (cfg.dev[devIdx].kind != CK_WEB) { Serial.println(F("  Only web pages have a slow limit.")); draw(); return; }
+        adding = false; go(A_DEV_SLOW); return;
+      }
+      if (num && n == 5) { cfg.dev[devIdx].enabled = !cfg.dev[devIdx].enabled; save(); draw(); return; }
+      if (num && n == 6) {
         String detail;
         Status s = checkDevice(cfg.dev[devIdx], detail);
         Serial.printf("  %s: %s\n", statusName(s), detail.c_str());
         draw();
         return;
       }
-      if (num && n == 5) {
+      if (num && n == 7) {
         Serial.printf("  Removed %s.\n", cfg.dev[devIdx].name.c_str());
         cfg.dev[devIdx] = Device();
         lastStatus[devIdx] = ST_UNKNOWN;
@@ -400,15 +436,30 @@ static void handle(String in) {
       t.replace("|", "");
       if (adding) {
         cfg.dev[devIdx].name = t.length() ? t.substring(0, 24) : "Device " + String(devIdx + 1);
-        cfg.dev[devIdx].enabled = true;
-        adding = false;
-        save();
-        Serial.printf("  Added %s, monitored.\n", cfg.dev[devIdx].name.c_str());
-        go(M_DEVS);
+        go(A_DEV_KIND);
         return;
       }
       if (t.length()) { cfg.dev[devIdx].name = t.substring(0, 24); save(); }
       go(M_DEV);
+      return;
+
+    case A_DEV_KIND: {
+      Device& d = cfg.dev[devIdx];
+      if (t.isEmpty() && !adding) { go(M_DEV); return; }
+      if (t.isEmpty()) n = 2, num = true;
+      if (!num || n < 1 || n > CK_COUNT) { bad(); return; }
+      d.kind = n == 1 ? CK_TEXT : n == 2 ? CK_WEB : CK_JSON;
+      if (d.kind == CK_WEB) { go(A_DEV_SLOW); return; }
+      d.slowMs = 0;
+      finishDevice();
+      return;
+    }
+
+    case A_DEV_SLOW:
+      if (t.isEmpty()) n = 3000;
+      else if (!parseInt(t, 0, 60000, n)) { Serial.println(F("  0 to 60000.")); draw(); return; }
+      cfg.dev[devIdx].slowMs = n;
+      finishDevice();
       return;
 
     case M_DISPLAY:
@@ -468,10 +519,11 @@ static void handle(String in) {
 
 static bool masked() { return menu == A_PASS || menu == A_AP_PASS; }
 
+// Draws the current menu once start-up is done. It keeps whatever menu or prompt is open: typing may already
+// have started while the board was connecting.
 void consoleBegin() {
-  menu = M_MAIN;
-  line = "";
   draw();
+  for (char c : line) Serial.print(masked() ? '*' : c);      // what was typed so far
 }
 
 void consolePoll() {

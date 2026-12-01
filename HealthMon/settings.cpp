@@ -1,4 +1,5 @@
-// Settings kept in LittleFS (/settings.txt), one "key=value" per line. Devices: devN=<1|0>|<name>|<url>.
+// Settings kept in LittleFS (/settings.txt), one "key=value" per line.
+// Devices: devN=<1|0>|<kind 0-2>|<slow ms>|<name>|<url>  (1.2 and older: devN=<1|0>|<name>|<url>, read as OK/ALARM text).
 #include <LittleFS.h>
 #include "app.h"
 
@@ -59,11 +60,21 @@ bool settingsLoad() {
     else if (k == "tz")          cfg.tz = v;
     else if (k.startsWith("dev")) {
       int i = k.substring(3).toInt();
-      int b1 = v.indexOf('|'), b2 = v.indexOf('|', b1 + 1);
-      if (i < 0 || i >= MAX_DEVICES || b1 < 0 || b2 < 0) continue;
-      cfg.dev[i].enabled = v.substring(0, b1) == "1";
-      cfg.dev[i].name = v.substring(b1 + 1, b2);
-      cfg.dev[i].url = v.substring(b2 + 1);
+      int b[4], n = 0;
+      for (int p = v.indexOf('|'); p >= 0 && n < 4; p = v.indexOf('|', p + 1)) b[n++] = p;
+      if (i < 0 || i >= MAX_DEVICES || n < 2) continue;
+      Device& d = cfg.dev[i];
+      d.enabled = v.substring(0, b[0]) == "1";
+      if (n == 4) {                                   // current format
+        d.kind = constrain(v.substring(b[0] + 1, b[1]).toInt(), 0, CK_COUNT - 1);
+        d.slowMs = constrain(v.substring(b[1] + 1, b[2]).toInt(), 0, 60000);
+        d.name = v.substring(b[2] + 1, b[3]);
+        d.url = v.substring(b[3] + 1);
+      } else {                                        // 1.2 and older
+        d.kind = CK_TEXT;
+        d.name = v.substring(b[0] + 1, b[1]);
+        d.url = v.substring(b[1] + 1);
+      }
     }
   }
   f.close();
@@ -87,7 +98,7 @@ bool settingsSave() {
   for (uint8_t i = 0; i < MAX_DEVICES; i++) {
     const Device& d = cfg.dev[i];
     if (d.url.isEmpty()) continue;
-    f.printf("dev%u=%d|%s|%s\n", i, d.enabled ? 1 : 0, clean(d.name, true).c_str(), clean(d.url).c_str());
+    f.printf("dev%u=%d|%u|%u|%s|%s\n", i, d.enabled ? 1 : 0, d.kind, d.slowMs, clean(d.name, true).c_str(), clean(d.url).c_str());
   }
   f.close();
   return true;

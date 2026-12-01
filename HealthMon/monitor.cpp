@@ -1,16 +1,19 @@
-// Asking one monitored device how it is.
+// Asking one monitored device how it is. Each device has a check kind (app.h):
 //
-//   no answer (timeout, refused, Wi-Fi down)  -> DOWN
-//   body "ALARM" (JOTA2 sends it with 503)    -> ALARM
-//   HTTP 2xx                                  -> OK
-//   any other HTTP status                     -> ALARM (it answered, but not healthy)
+//   CK_TEXT  JOTA2 /api/monitor:  200 "OK" -> OK;  "ALARM" or 503 -> ALARM;  404 -> ALARM (endpoint not deployed);
+//                                 other answers -> ALARM;  no answer -> DOWN
+//   CK_WEB   web page or plain health URL:  HTTP < 400 -> OK (ALARM when slower than slowMs);  HTTP >= 400 -> DOWN;
+//                                 no answer -> DOWN.  Redirects are not followed: a 301 counts as < 400.
+//   CK_JSON  {"status": ...}:     "ok" (HTTP < 400) -> OK;  "degraded" or HTTP 404 -> ALARM;  anything else -> DOWN
 #include <ESP8266WiFi.h>
 #include <ESP8266HTTPClient.h>
 #include <WiFiClientSecureBearSSL.h>
 #include <memory>
 #include "app.h"
 
-static const uint16_t HTTP_TIMEOUT_MS = 4000;   // longer than this without an answer counts as "no answer"
+static const uint16_t TIMEOUT_MS     = 4000;    // text and JSON checks
+static const uint16_t WEB_TIMEOUT_MS = 10000;   // web pages
+static const int      MAX_BODY       = 4096;    // longest JSON answer read
 
 const char* statusName(Status s) {
   switch (s) {
@@ -21,11 +24,53 @@ const char* statusName(Status s) {
   }
 }
 
+const char* checkKindName(uint8_t k) {
+  switch (k) {
+    case CK_WEB:  return "web page";
+    case CK_JSON: return "JSON status";
+    default:      return "OK/ALARM text";
+  }
+}
+
+// The value after "key": in a flat JSON text, without quotes. Empty when missing.
+static String jsonValue(const String& body, const char* key) {
+  String k = String("\"") + key + "\"";
+  int at = body.indexOf(k);
+  while (at >= 0) {
+    int i = at + k.length();
+    while (i < (int)body.length() && (body[i] == ' ' || body[i] == '\t')) i++;
+    if (i < (int)body.length() && body[i] == ':') {
+      i++;
+      while (i < (int)body.length() && (body[i] == ' ' || body[i] == '\t')) i++;
+      if (i < (int)body.length() && body[i] == '"') {
+        int end = body.indexOf('"', i + 1);
+        return end < 0 ? String() : body.substring(i + 1, end);
+      }
+      int end = i;
+      while (end < (int)body.length() && body[end] != ',' && body[end] != '}' && body[end] != ']') end++;
+      String v = body.substring(i, end);
+      v.trim();
+      if (v.length() && v[0] != '[' && v[0] != '{') return v;   // a number, true/false or null
+    }
+    at = body.indexOf(k, at + 1);                               // "offline": [...] before "offline": 3, etc.
+  }
+  return String();
+}
+
+static String uptimeText(const String& secs) {
+  long s = secs.toInt();
+  if (s < 120) return String(s) + " s";
+  if (s < 7200) return String(s / 60) + " min";
+  if (s < 172800) return String(s / 3600) + " h";
+  return String(s / 86400) + " days";
+}
+
 Status checkDevice(const Device& d, String& detail) {
   if (WiFi.status() != WL_CONNECTED) {
     detail = "Wi-Fi not connected";
     return ST_DOWN;
   }
+  uint16_t timeout = d.kind == CK_WEB ? WEB_TIMEOUT_MS : TIMEOUT_MS;
 
   std::unique_ptr<WiFiClient> client;
   if (d.url.startsWith("https://")) {
@@ -35,16 +80,19 @@ Status checkDevice(const Device& d, String& detail) {
   } else {
     client.reset(new WiFiClient());
   }
-  client->setTimeout(HTTP_TIMEOUT_MS);
+  client->setTimeout(timeout);
 
   HTTPClient http;
-  http.setTimeout(HTTP_TIMEOUT_MS);
+  http.setTimeout(timeout);
   http.setReuse(false);
+  http.setUserAgent("skopgo-healthmon/" FW_VERSION);
   if (!http.begin(*client, d.url)) {
     detail = "bad URL";
     return ST_DOWN;
   }
+  uint32_t t0 = millis();
   int code = http.GET();
+  uint32_t ms = millis() - t0;
   if (code <= 0) {
     detail = HTTPClient::errorToString(code);
     http.end();
@@ -52,12 +100,42 @@ Status checkDevice(const Device& d, String& detail) {
   }
   String body;
   int size = http.getSize();
-  if (size >= 0 && size <= 64) body = http.getString();   // only short answers like "OK" / "ALARM"
+  int limit = d.kind == CK_JSON ? MAX_BODY : d.kind == CK_TEXT ? 64 : 0;
+  if (limit && size <= limit && (size >= 0 || d.kind == CK_JSON)) body = http.getString();   // -1: chunked
   http.end();
   body.trim();
+  String http_ = String("HTTP ") + code;
 
-  detail = String("HTTP ") + code + (body.length() ? " " + body : "");
-  if (body == "ALARM") return ST_ALARM;
-  if (code >= 200 && code < 300) return ST_OK;
-  return ST_ALARM;
+  switch (d.kind) {
+    case CK_WEB:
+      detail = http_ + ", " + ms + " ms";
+      if (code >= 400) return ST_DOWN;
+      if (d.slowMs && ms > d.slowMs) { detail += " (slow)"; return ST_ALARM; }
+      return ST_OK;
+
+    case CK_JSON: {
+      if (code == 404) { detail = "HTTP 404, endpoint not deployed"; return ST_ALARM; }
+      String st = jsonValue(body, "status");
+      if (st.isEmpty()) { detail = http_ + ", no status"; return ST_DOWN; }
+      detail = st;
+      String v = jsonValue(body, "version"), up = jsonValue(body, "uptimeSeconds");
+      String total = jsonValue(body, "total"), off = jsonValue(body, "offline");
+      if (v.length()) detail += (v[0] == 'v' || v[0] == 'V') ? ", " + v : ", v" + v;
+      if (up.length()) detail += ", up " + uptimeText(up);
+      if (total.length()) detail += ", " + total + " total";
+      if (off.length() && off != "0") detail += ", " + off + " offline";
+      if (st == "ok" && code < 400) return ST_OK;
+      if (st == "degraded") return ST_ALARM;
+      if (code >= 400) detail += " (" + http_ + ")";
+      return ST_DOWN;
+    }
+
+    default:                                     // CK_TEXT
+      detail = http_ + (body.length() ? " " + body : "");
+      if (body == "ALARM" || code == 503) return ST_ALARM;
+      if (code == 404) { detail += ", endpoint not deployed"; return ST_ALARM; }
+      if (code == 200 && (body == "OK" || body.isEmpty())) return ST_OK;
+      if (code >= 200 && code < 300) return ST_OK;
+      return ST_ALARM;
+  }
 }

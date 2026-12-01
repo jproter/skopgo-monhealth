@@ -47,7 +47,7 @@ static void scanNetworks() {
 
 static const char PAGE_HEAD[] PROGMEM = R"(<!DOCTYPE html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1"><title>HealthMon setup</title><style>
-body{font-family:-apple-system,system-ui,sans-serif;max-width:640px;margin:0 auto;padding:16px;color:#222}
+body{font-family:-apple-system,system-ui,sans-serif;max-width:860px;margin:0 auto;padding:16px;color:#222}
 h1{font-size:20px;font-weight:600}h2{font-size:16px;margin:24px 0 8px;border-bottom:1px solid #ddd;padding-bottom:4px}
 label{display:block;font-size:13px;color:#555;margin:10px 0 3px}input,select{font-size:15px;padding:6px;width:100%;box-sizing:border-box}
 input[type=checkbox]{width:auto}table{width:100%;border-collapse:collapse}td{padding:3px 2px;vertical-align:middle}
@@ -88,14 +88,20 @@ static void handleRoot() {
   b += F("<label>Hotspot name</label><input name=ap_ssid maxlength=32 value=\"") + esc(cfg.apSsid) + F("\">");
   b += F("<label>Hotspot password (8 or more characters)</label><input name=ap_pass type=password minlength=8 placeholder=\"Leave blank to keep the saved one\">");
 
-  b += F("<h2>Monitored devices</h2><p class=note>Ticked devices are checked. An empty URL removes the row.</p><table>");
-  b += F("<tr><td class=note>On</td><td class=note>Name</td><td class=note>URL</td></tr>");
+  b += F("<h2>Monitored devices</h2><p class=note>Ticked devices are checked. An empty URL removes the row. "
+         "Check: <b>OK/ALARM text</b> for JOTA2; <b>web page</b> for sites (HTTP &lt; 400 is fine; above the slow limit in ms is an alarm, 0 = none); "
+         "<b>JSON status</b> for answers like {\"status\":\"ok\"}.</p><table>");
+  b += F("<tr><td class=note>On</td><td class=note>Name</td><td class=note>URL</td><td class=note>Check</td><td class=note>Slow ms</td></tr>");
   for (uint8_t i = 0; i < MAX_DEVICES; i++) {
     const Device& d = cfg.dev[i];
     String n(i);
     b += "<tr><td><input type=checkbox name=d" + n + "_on" + (d.enabled ? " checked" : "") + "></td>";
     b += "<td style=\"width:30%\"><input name=d" + n + "_name maxlength=24 value=\"" + esc(d.name) + "\"></td>";
-    b += "<td><input name=d" + n + "_url placeholder=\"http://10.2.1.5:8000/api/monitor\" value=\"" + esc(d.url) + "\"></td></tr>";
+    b += "<td><input name=d" + n + "_url placeholder=\"http://10.2.1.5:8000/api/monitor\" value=\"" + esc(d.url) + "\"></td>";
+    b += "<td><select name=d" + n + "_kind>";
+    for (uint8_t k = 0; k < CK_COUNT; k++)
+      b += "<option value=" + String(k) + (d.kind == k ? " selected" : "") + ">" + checkKindName(k) + "</option>";
+    b += "</select></td><td style=\"width:70px\"><input name=d" + n + "_slow type=number min=0 max=60000 value=\"" + String(d.slowMs) + "\"></td></tr>";
   }
   b += F("</table>");
 
@@ -159,6 +165,8 @@ static void handleSave() {
     devs[i].name.trim();
     if (devs[i].name.isEmpty()) devs[i].name = "Device " + String(i + 1);
     devs[i].enabled = server.hasArg("d" + n + "_on");
+    devs[i].kind = constrain(server.arg("d" + n + "_kind").toInt(), 0, CK_COUNT - 1);
+    devs[i].slowMs = constrain(server.arg("d" + n + "_slow").toInt(), 0, 60000);
   }
   if (err.length()) {
     notice = "Not saved. " + err;

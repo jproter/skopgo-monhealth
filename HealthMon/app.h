@@ -9,10 +9,21 @@
 // ---------------------------------------------------------------- settings (settings.cpp)
 const uint8_t MAX_DEVICES = 10;
 
+// How a device's answer is judged (monitor.cpp).
+enum CheckKind : uint8_t {
+  CK_TEXT = 0,   // JOTA2 style: 200 "OK" = ok, "ALARM" or 503 = alarm, 404 = alarm (not deployed), no answer = down
+  CK_WEB  = 1,   // web page: HTTP < 400 = ok (alarm when slower than slowMs), HTTP >= 400 or no answer = down
+  CK_JSON = 2,   // JSON {"status": ...}: "ok" = ok, "degraded" or 404 = alarm, anything else or no answer = down
+};
+const uint8_t CK_COUNT = 3;
+const char* checkKindName(uint8_t k);
+
 struct Device {
-  bool   enabled = false;
-  String name;
-  String url;
+  bool     enabled = false;
+  uint8_t  kind = CK_TEXT;
+  uint16_t slowMs = 0;                  // CK_WEB: slower than this = alarm; 0 = no limit
+  String   name;
+  String   url;
 };
 
 struct Settings {
@@ -42,7 +53,7 @@ void displayInit(uint8_t brightness);
 void displaySetBrightness(uint8_t brightness);
 void displayShow(const uint8_t frame[8]);          // row 0 = top, bit 7 = left column
 
-extern const uint8_t SMILEY[8], EXCLAMATION[8], BELL[8], WIFI_ICON[8], ARROW_DOWN[8], CORNER[8];
+extern const uint8_t SMILEY[8], EXCLAMATION[8], BELL[8], BELL_RAYS[8], WIFI_ICON[8], ARROW_DOWN[8], CORNER[8];
 
 // ---------------------------------------------------------------- monitoring (monitor.cpp)
 Status checkDevice(const Device& d, String& detail);

@@ -35,14 +35,24 @@ const uint8_t EXCLAMATION[8] = {
   0b00011000,   //    XX
   0b00011000,   //    XX
 };
-const uint8_t BELL[8] = {
+const uint8_t BELL[8] = {           // alarm: stays lit
+  0b00000000,
   0b00000000,
   0b00011000,   //    XX
+  0b00111100,   //   XXXX
   0b00111100,   //   XXXX
   0b00111100,   //   XXXX
   0b01111110,   //  XXXXXX
-  0b00000000,
   0b00011000,   //    XX
+};
+const uint8_t BELL_RAYS[8] = {      // alarm: blink around the bell (2 s on / 0.5 s off)
+  0b00011000,   //    XX        top ray
+  0b10000001,   // X      X     diagonal rays
+  0b01000010,   //  X    X
+  0b00000000,
+  0b10000001,   // X      X     side rays
+  0b00000000,
+  0b00000000,
   0b00000000,
 };
 const uint8_t WIFI_ICON[8] = {      // setup portal running

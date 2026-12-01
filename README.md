@@ -4,9 +4,9 @@ A NodeMCU (ESP8266) with a MAX7219 8×8 red LED matrix that shows whether the mo
 
 | Situation | Display |
 |---|---|
-| Every monitored device answers OK | Small smiley, steady |
-| At least one answers `ALARM` (or another non-2xx status), none down | Small bell, flashing 2 s on / 0.5 s off |
-| At least one doesn't answer within 4 s (or Wi-Fi is down) | Exclamation mark, flashing 2 s on / 0.5 s off |
+| Every monitored device is OK | Small smiley, steady |
+| At least one is in alarm, none down | Bell, steady, with rays around it blinking 2 s on / 0.5 s off |
+| At least one is down | Exclamation mark, flashing 2 s on / 0.5 s off |
 | Nothing ticked as monitored | Blank, only the check LED |
 | Setup portal running | Wi-Fi symbol, steady |
 | Installing an update | Down arrow |
@@ -15,12 +15,17 @@ It checks every 15 s (configurable). The top-right LED lights while each check r
 
 ### How a device is judged
 
-Each monitored device is an HTTP(S) URL:
+Each monitored device is an HTTP(S) URL with a check type. No answer at all (timeout, connection refused, Wi-Fi down) is always down.
 
-- **No answer** (timeout, connection refused, Wi-Fi down): down.
-- **Body `ALARM`** (JOTA2's `/api/monitor` sends it with HTTP 503): alarm.
-- **HTTP 2xx**: OK. JOTA2 answers `OK` with 200. Any web page that loads counts as OK too.
-- **Any other HTTP status**: alarm. The device answered, but isn't healthy.
+| Check type | OK | Alarm (bell) | Down (exclamation mark) |
+|---|---|---|---|
+| OK/ALARM text (JOTA2 `/api/monitor`) | 200 `OK` | `ALARM` or 503; 404 (not deployed); other answers | No answer |
+| Web page | HTTP < 400 (a redirect counts) | Slower than its slow limit (ms; 0 = none) | HTTP ≥ 400, or no answer within 10 s |
+| JSON status (`{"status":"ok"}`) | `status` is `ok` | `status` is `degraded`, or HTTP 404 | Any other `status`, no `status`, or no answer |
+
+Times include the ESP8266's own HTTPS handshake, about 1 s, so a site looks slower from the board than from a computer.
+
+Devices are set on each board (setup page or serial menu), not in the firmware. Only JOTA2 is there by default.
 
 ## Wiring
 
@@ -67,7 +72,7 @@ arduino-cli monitor -p /dev/cu.usbserial-0001 -c baudrate=115200
 
 ```
 ----------------------------------------------
- SkopGO HealthMon 1.2.0 - monitoring - OK
+ SkopGO HealthMon 1.3.0 - monitoring - OK
  Wi-Fi: connected to RTRW (10.2.1.40)
 ----------------------------------------------
   1  Status
@@ -89,7 +94,7 @@ Choose:
 | 1 Status | Firmware, mode, Wi-Fi and signal, time, overall result, last update check, each device's last result |
 | 2 Wi-Fi (router) | Pick a network from a scan or type its name, then its password; change the password |
 | 3 Setup hotspot | Its name and password |
-| 4 Monitored devices | List with on/off and last result; `a` adds one; a number opens it to rename, change the URL, switch monitoring, check it, or remove it |
+| 4 Monitored devices | List with on/off, last result and check type; `a` adds one (URL, name, check type, slow limit); a number opens it to rename, change the URL or check type or slow limit, switch monitoring, check it, or remove it |
 | 5 Display | Brightness (0–15), seconds between checks |
 | 6 Updates | Automatic daily update on/off, its hour, the time zone, update now |
 | 7 Check devices now | Asks every saved device and prints each answer |

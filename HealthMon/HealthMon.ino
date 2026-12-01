@@ -1,7 +1,7 @@
 // SkopGO HealthMon: a NodeMCU (ESP8266) + MAX7219 8x8 red LED matrix that shows whether the monitored devices are fine.
 //
 //   every device answers OK                -> small smiley, steady
-//   some device answers ALARM, none down   -> small bell, flashing 2 s on / 0.5 s off
+//   some device answers ALARM, none down   -> bell, steady, with rays around it blinking 2 s on / 0.5 s off
 //   some device doesn't answer             -> exclamation mark, flashing 2 s on / 0.5 s off
 //
 // The top-right LED lights while a check runs and for 0.3 s after it.
@@ -35,13 +35,14 @@ static void render() {
   bool flashes = false;
   switch (overallStatus) {
     case ST_OK:    shape = SMILEY; break;
-    case ST_ALARM: shape = BELL; flashes = true; break;
+    case ST_ALARM: shape = BELL; break;          // the rays blink below
     case ST_DOWN:  shape = EXCLAMATION; flashes = true; break;
     default:       break;                         // nothing monitored yet: only the check LED
   }
-  bool visible = shape != nullptr;
-  if (visible && flashes) visible = (now - statusSince) % (FLASH_ON_MS + FLASH_OFF_MS) < FLASH_ON_MS;
-  if (visible) memcpy(frame, shape, 8);
+  bool on = (now - statusSince) % (FLASH_ON_MS + FLASH_OFF_MS) < FLASH_ON_MS;
+  if (shape && (!flashes || on)) memcpy(frame, shape, 8);
+  if (overallStatus == ST_ALARM && on)
+    for (uint8_t r = 0; r < 8; r++) frame[r] |= BELL_RAYS[r];
   if (checking || (int32_t)(checkLedUntil - now) > 0) frame[0] |= 0x01;   // top-right LED
   displayShow(frame);
 }
