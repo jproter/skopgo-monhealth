@@ -52,6 +52,8 @@ enum Status { ST_UNKNOWN, ST_OK, ST_ALARM, ST_DOWN };
 void displayInit(uint8_t brightness);
 void displaySetBrightness(uint8_t brightness);
 void displayShow(const uint8_t frame[8]);          // row 0 = top, bit 7 = left column
+void displayScroll(const String& text);            // scroll digits and dots once, right to left
+bool displayScrolling();                           // true (and draws the next frame) while a scroll runs
 
 extern const uint8_t SMILEY[8], EXCLAMATION[8], BELL[8], BELL_RAYS[8], WIFI_ICON[8], ARROW_DOWN[8], CORNER[8];
 
@@ -66,8 +68,14 @@ String updateNow();                    // check GitHub; install and restart if n
 String updateLastResult();
 String localTimeText();
 
-// ---------------------------------------------------------------- setup portal (portal.cpp)
-void portalRun();                      // never returns
+// ---------------------------------------------------------------- settings page (portal.cpp)
+void portalRun();                      // the setup hotspot; never returns
+void webBegin(bool setupHotspot);      // serve the page (on the router network: login admin + hotspot password)
+void webPoll();                        // call often
+
+// ---------------------------------------------------------------- Flash button after start-up (HealthMon.ino)
+void buttonBegin();
+void buttonPoll();                     // a 0.5-2 s press scrolls the board's IP address
 
 // ---------------------------------------------------------------- serial console (console.cpp)
 void consoleBegin();
@@ -78,5 +86,6 @@ extern bool consoleWantsPortal;        // the menu asked to open the setup hotsp
 
 // ---------------------------------------------------------------- last results (HealthMon.ino)
 extern Status overallStatus;
+extern uint32_t lastCheckAt;           // millis() of the last finished check; 0 = none yet
 extern Status lastStatus[MAX_DEVICES];
 extern String lastDetail[MAX_DEVICES];

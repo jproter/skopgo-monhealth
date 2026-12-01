@@ -126,3 +126,68 @@ void displayShow(const uint8_t frame[8]) {
   }
   shownValid = true;
 }
+
+// ---------------------------------------------------------------- scrolling text (the IP address)
+// 5x7 digits (rows top to bottom, 5 bits each, bit 4 = left) and a 1-column dot. Text sits on rows 0-6.
+struct Glyph { char c; uint8_t w; uint8_t rows[7]; };
+static const Glyph FONT[] = {
+  {'0', 5, {0x0E, 0x11, 0x13, 0x15, 0x19, 0x11, 0x0E}},
+  {'1', 5, {0x04, 0x0C, 0x04, 0x04, 0x04, 0x04, 0x0E}},
+  {'2', 5, {0x0E, 0x11, 0x01, 0x02, 0x04, 0x08, 0x1F}},
+  {'3', 5, {0x1F, 0x02, 0x04, 0x02, 0x01, 0x11, 0x0E}},
+  {'4', 5, {0x02, 0x06, 0x0A, 0x12, 0x1F, 0x02, 0x02}},
+  {'5', 5, {0x1F, 0x10, 0x1E, 0x01, 0x01, 0x11, 0x0E}},
+  {'6', 5, {0x06, 0x08, 0x10, 0x1E, 0x11, 0x11, 0x0E}},
+  {'7', 5, {0x1F, 0x01, 0x02, 0x04, 0x08, 0x08, 0x08}},
+  {'8', 5, {0x0E, 0x11, 0x11, 0x0E, 0x11, 0x11, 0x0E}},
+  {'9', 5, {0x0E, 0x11, 0x11, 0x0F, 0x01, 0x02, 0x0C}},
+  {'.', 1, {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01}},
+  {'-', 5, {0x00, 0x00, 0x00, 0x1F, 0x00, 0x00, 0x00}},
+  {' ', 3, {0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00}},
+};
+static const uint16_t SCROLL_STEP_MS = 120;   // one column every 120 ms: a slow roll
+
+static String scrollText;
+static int scrollCols = 0;
+static uint32_t scrollStart = 0;
+static bool scrolling = false;
+
+static const Glyph* glyphFor(char c) {
+  for (const Glyph& g : FONT) if (g.c == c) return &g;
+  return nullptr;
+}
+
+// Is column `col` (0 = left edge of the text), row `row` of the text lit?
+static bool textPixel(int col, uint8_t row) {
+  for (char c : scrollText) {
+    const Glyph* g = glyphFor(c);
+    if (!g) continue;
+    if (col < g->w) return (g->rows[row] >> (g->w - 1 - col)) & 1;
+    col -= g->w + 1;                            // one blank column between characters
+    if (col < 0) return false;
+  }
+  return false;
+}
+
+void displayScroll(const String& text) {
+  scrollText = text;
+  scrollCols = 0;
+  for (char c : text) if (const Glyph* g = glyphFor(c)) scrollCols += g->w + 1;
+  scrollStart = millis();
+  scrolling = scrollCols > 0;
+}
+
+bool displayScrolling() {
+  if (!scrolling) return false;
+  int offset = (int)((millis() - scrollStart) / SCROLL_STEP_MS) - 8;   // enters from the right edge
+  if (offset >= scrollCols) { scrolling = false; return false; }
+  uint8_t frame[8] = {0};
+  for (uint8_t c = 0; c < 8; c++) {
+    int col = offset + c;
+    if (col < 0 || col >= scrollCols) continue;
+    for (uint8_t r = 0; r < 7; r++)
+      if (textPixel(col, r)) frame[r] |= 0x80 >> c;
+  }
+  displayShow(frame);
+  return true;
+}

@@ -1,6 +1,10 @@
-// The setup portal: started when Flash is pressed in the first seconds after power-up (or when no Wi-Fi is saved).
-// The NodeMCU opens its own hotspot (cfg.apSsid) and serves a settings page at http://192.168.4.1 (any address
-// typed while joined redirects there). It also joins the saved router, so devices and updates can be tested.
+// The settings and status page, served in two ways:
+//
+//  - Setup hotspot (portalRun): started when Flash is pressed in the first seconds after power-up, or when no Wi-Fi
+//    is saved. The NodeMCU opens its own hotspot (cfg.apSsid) and serves the page at http://192.168.4.1 (any address
+//    typed while joined redirects there). It also joins the saved router, so devices and updates can be tested.
+//  - While monitoring (webBegin(false) + webPoll): the same page at the board's own IP on the router. There it asks
+//    for a login: user "admin", password = the setup hotspot password.
 #include <ESP8266WiFi.h>
 #include <ESP8266WebServer.h>
 #include <ESP8266HTTPUpdateServer.h>
@@ -11,6 +15,8 @@ static ESP8266WebServer server(80);
 static ESP8266HTTPUpdateServer fileUpdater;
 static DNSServer dns;
 static uint32_t lastHit = 0;
+static bool hotspot = false;            // serving the setup hotspot (true) or the router network (false)
+static const char* WEB_USER = "admin";
 static bool pendingUpdate = false, pendingRestart = false;
 static uint32_t pendingAt = 0;
 static String notice;
@@ -68,7 +74,54 @@ static String staText() {
   return "not connected to " + esc(cfg.wifiSsid);
 }
 
+// On the router network the page needs the login; on the setup hotspot, joining it was the login.
+static bool allowed() {
+  if (hotspot || server.authenticate(WEB_USER, cfg.apPass.c_str())) return true;
+  server.requestAuthentication(BASIC_AUTH, "HealthMon");
+  return false;
+}
+
+static const char* statusColor(Status s) {
+  switch (s) {
+    case ST_OK:    return "#1a7f37";
+    case ST_ALARM: return "#b26a00";
+    case ST_DOWN:  return "#c62828";
+    default:       return "#666";
+  }
+}
+
+static String ago(uint32_t ms) {
+  uint32_t s = ms / 1000;
+  if (s < 120) return String(s) + " s ago";
+  if (s < 7200) return String(s / 60) + " min ago";
+  return String(s / 3600) + " h ago";
+}
+
+static String statusSection() {
+  String b = F("<h2>Status</h2>");
+  if (hotspot) {
+    b += F("<p class=note>The setup hotspot is open, so nothing is being monitored now. Use <b>Check devices now</b> below.</p>");
+    return b;
+  }
+  b += "<p>Overall: <b style=\"color:" + String(statusColor(overallStatus)) + "\">" + (overallStatus == ST_UNKNOWN ? "no result yet" : statusName(overallStatus)) + "</b>";
+  if (lastCheckAt) b += " &middot; <span class=note>checked " + ago(millis() - lastCheckAt) + "</span>";
+  b += F(" &middot; <a href=\"/\">Refresh</a></p><table class=st>");
+  uint8_t n = 0;
+  for (uint8_t i = 0; i < MAX_DEVICES; i++) {
+    const Device& d = cfg.dev[i];
+    if (d.url.isEmpty()) continue;
+    n++;
+    Status s = d.enabled ? lastStatus[i] : ST_UNKNOWN;
+    b += "<tr><td><b>" + esc(d.name) + "</b></td><td style=\"color:" + statusColor(s) + "\">" + (d.enabled ? statusName(s) : "off") +
+         "</td><td class=note>" + esc(d.enabled ? lastDetail[i] : String("not monitored")) + "</td></tr>";
+  }
+  if (!n) b += F("<tr><td>No devices saved.</td></tr>");
+  b += F("</table>");
+  return b;
+}
+
 static void handleRoot() {
+  if (!allowed()) return;
   lastHit = millis();
   if (server.hasArg("scan")) scanNetworks();
   String b;
@@ -76,6 +129,7 @@ static void handleRoot() {
   b += F("<h1>SkopGO HealthMon</h1>");
   if (notice.length()) { b += "<div class=msg>" + esc(notice) + "</div>"; notice = ""; }
   b += "<p class=note>Firmware " FW_VERSION " &middot; Wi-Fi: " + staText() + "</p>";
+  b += statusSection();
 
   b += F("<form method=post action=/save>");
 
@@ -129,10 +183,12 @@ static void handleRoot() {
   b += F("<h2>Actions</h2>");
   b += F("<form method=post action=/test style=\"display:inline\"><button>Check devices now</button></form>");
   b += F("<form method=post action=/update-now style=\"display:inline\"><button>Update now</button></form>");
-  b += F("<form method=post action=/restart style=\"display:inline\"><button>Finish and restart</button></form>");
+  b += hotspot ? F("<form method=post action=/restart style=\"display:inline\"><button>Finish and restart</button></form>")
+               : F("<form method=post action=/restart style=\"display:inline\"><button>Restart</button></form>");
   b += F("<p class=note>Update now installs the latest release from GitHub when it's newer (needs the Wi-Fi above). ");
   b += F("<a href=\"/firmware\">Upload a firmware file</a> to install a .bin by hand.</p>");
-  b += F("<p class=note>With no page opened for 10 minutes, the device restarts and goes back to monitoring.</p>");
+  if (hotspot) b += F("<p class=note>With no page opened for 10 minutes, the device restarts and goes back to monitoring.</p>");
+  else b += F("<p class=note>This page asks for user <b>admin</b> and the setup hotspot password.</p>");
   sendPage(b);
 }
 
@@ -142,6 +198,7 @@ static void redirectHome() {
 }
 
 static void handleSave() {
+  if (!allowed()) return;
   lastHit = millis();
   String err;
   String ssid = server.arg("ssid");
@@ -188,6 +245,7 @@ static void handleSave() {
   if (server.arg("tz").length()) cfg.tz = server.arg("tz");
 
   notice = settingsSave() ? "Saved." : "Could not write the settings file.";
+  if (!hotspot) fileUpdater.updateCredentials(WEB_USER, cfg.apPass);
   displaySetBrightness(cfg.brightness);
   timeSetup();
   if (wifiChanged && cfg.wifiSsid.length()) {
@@ -199,6 +257,7 @@ static void handleSave() {
 }
 
 static void handleTest() {
+  if (!allowed()) return;
   lastHit = millis();
   String b = F("<h1>Device check</h1><p class=note>Wi-Fi: ");
   b += staText() + F("</p><table class=st>");
@@ -218,6 +277,7 @@ static void handleTest() {
 }
 
 static void handleUpdateNow() {
+  if (!allowed()) return;
   lastHit = millis();
   pendingUpdate = true;
   pendingAt = millis();
@@ -227,9 +287,50 @@ static void handleUpdateNow() {
 }
 
 static void handleRestart() {
+  if (!allowed()) return;
   pendingRestart = true;
   pendingAt = millis();
-  sendPage(F("<h1>Restarting</h1><p>The device goes back to monitoring. You can leave this hotspot.</p>"));
+  sendPage(hotspot ? F("<h1>Restarting</h1><p>The device goes back to monitoring. You can leave this hotspot.</p>")
+                   : F("<h1>Restarting</h1><p>Back in about 20 seconds.</p><meta http-equiv=refresh content=\"20;url=/\">"));
+}
+
+void webBegin(bool setupHotspot) {
+  hotspot = setupHotspot;
+  server.on("/", HTTP_GET, handleRoot);
+  server.on("/save", HTTP_POST, handleSave);
+  server.on("/test", HTTP_POST, handleTest);
+  server.on("/update-now", HTTP_POST, handleUpdateNow);
+  server.on("/restart", HTTP_POST, handleRestart);
+  if (hotspot) {
+    fileUpdater.setup(&server, "/firmware");
+    dns.start(53, "*", IPAddress(192, 168, 4, 1));
+    server.onNotFound([]() {                                // captive portal: everything leads to the settings
+      server.sendHeader("Location", "http://192.168.4.1/", true);
+      server.send(302, "text/plain", "");
+    });
+  } else {
+    fileUpdater.setup(&server, "/firmware", WEB_USER, cfg.apPass);
+    server.onNotFound([]() { server.send(404, "text/plain", "Not found"); });
+  }
+  server.begin();
+  lastHit = millis();
+}
+
+// Serve waiting requests and run what they asked for. Call often.
+void webPoll() {
+  static bool busy = false;
+  if (busy) return;                                         // a page handler is running a check that called back here
+  busy = true;
+  if (hotspot) dns.processNextRequest();
+  server.handleClient();
+  uint32_t now = millis();
+  if (pendingUpdate && now - pendingAt > 500) {
+    pendingUpdate = false;
+    notice = updateNow();                                   // restarts the board when it installs
+    Serial.println(notice);
+  }
+  if (pendingRestart && now - pendingAt > 1000) ESP.restart();
+  busy = false;
 }
 
 void portalRun() {
@@ -245,34 +346,16 @@ void portalRun() {
   scanNetworks();
   timeSetup();
 
-  dns.start(53, "*", IPAddress(192, 168, 4, 1));
-  server.on("/", HTTP_GET, handleRoot);
-  server.on("/save", HTTP_POST, handleSave);
-  server.on("/test", HTTP_POST, handleTest);
-  server.on("/update-now", HTTP_POST, handleUpdateNow);
-  server.on("/restart", HTTP_POST, handleRestart);
-  fileUpdater.setup(&server, "/firmware");
-  server.onNotFound([]() {                                  // captive portal: everything leads to the settings
-    server.sendHeader("Location", "http://192.168.4.1/", true);
-    server.send(302, "text/plain", "");
-  });
-  server.begin();
-  lastHit = millis();
+  webBegin(true);
   Serial.printf("setup: hotspot \"%s\", open http://192.168.4.1\n", cfg.apSsid.c_str());
   consoleBegin();
 
   while (true) {
-    dns.processNextRequest();
-    server.handleClient();
+    webPoll();
     consolePoll();
+    buttonPoll();
+    if (!displayScrolling()) displayShow(WIFI_ICON);
     uint32_t now = millis();
-    if (pendingUpdate && now - pendingAt > 500) {
-      pendingUpdate = false;
-      notice = updateNow();                                 // restarts the board when it installs
-      displayShow(WIFI_ICON);
-      Serial.println(notice);
-    }
-    if (pendingRestart && now - pendingAt > 1000) ESP.restart();
     if (cfg.wifiSsid.length() && now - lastHit > IDLE_RESTART_MS) {
       Serial.println("setup: idle, restarting into monitoring");
       ESP.restart();

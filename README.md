@@ -10,6 +10,7 @@ A NodeMCU (ESP8266) with a MAX7219 8×8 red LED matrix that shows whether the mo
 | Nothing ticked as monitored | Blank, only the check LED |
 | Setup portal running | Wi-Fi symbol, steady |
 | Installing an update | Down arrow |
+| Flash pressed for 0.5–2 s | The IP address rolls by once |
 
 It checks every 15 s (configurable). The top-right LED lights while each check runs and for 0.3 s after it. None of the shapes use that LED.
 
@@ -38,6 +39,12 @@ Devices are set on each board (setup page or serial menu), not in the firmware. 
 | CLK | D5 |
 
 Pins are set at the top of `HealthMon/display.cpp`.
+
+## Settings page on the network
+
+Once it's on Wi-Fi, the board serves the same settings page at its own address, for example `http://10.0.2.61`. At the top, a status section shows the overall result and each device's last answer. It asks for a login: user **`admin`** and the setup hotspot's password (`healthmon` until you change it). The firmware upload page asks for the same login.
+
+To find the address, press the Flash button briefly (0.5 to 2 s) at any time after start-up. The IP address rolls across the display from right to left, once. The serial menu's header shows it too. While the setup hotspot is open, the same press shows `192.168.4.1`.
 
 ## Setup portal
 

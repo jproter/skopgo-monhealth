@@ -23,12 +23,46 @@ Status   overallStatus = ST_UNKNOWN;
 Status   lastStatus[MAX_DEVICES];
 String   lastDetail[MAX_DEVICES];
 static uint32_t statusSince   = 0;     // the flash starts "on" when the status changes
-static uint32_t lastCheckAt   = 0;
+uint32_t lastCheckAt = 0;
 static bool     checkedOnce   = false;
 static bool     checking      = false;
 static uint32_t checkLedUntil = 0;
 
+// ---------------------------------------------------------------- Flash button after start-up
+// An interrupt times each press, so a press during a slow check isn't missed. 0.5 to 2 s scrolls the IP address.
+static volatile uint32_t btnDownAt = 0, btnHeldMs = 0;
+static volatile bool btnEvent = false;
+
+IRAM_ATTR static void btnIsr() {
+  uint32_t now = micros();
+  if (digitalRead(PIN_FLASH) == LOW) {
+    btnDownAt = now ? now : 1;
+  } else if (btnDownAt) {
+    btnHeldMs = (now - btnDownAt) / 1000;
+    btnDownAt = 0;
+    btnEvent = true;
+  }
+}
+
+void buttonBegin() {
+  attachInterrupt(digitalPinToInterrupt(PIN_FLASH), btnIsr, CHANGE);
+}
+
+void buttonPoll() {
+  if (!btnEvent) return;
+  noInterrupts();
+  uint32_t held = btnHeldMs;
+  btnEvent = false;
+  interrupts();
+  if (held < 500 || held > 2000) return;                  // bounces and long presses do nothing
+  IPAddress ip = consoleInPortal ? WiFi.softAPIP() : WiFi.localIP();
+  String text = (consoleInPortal || WiFi.status() == WL_CONNECTED) ? ip.toString() : String("0.0.0.0");
+  Serial.printf("\n[button] showing %s\n", text.c_str());
+  displayScroll("  " + text);
+}
+
 static void render() {
+  if (displayScrolling()) return;                         // the IP address is rolling by
   uint32_t now = millis();
   uint8_t frame[8] = {0};
   const uint8_t* shape = nullptr;
@@ -64,6 +98,8 @@ static void runCheck() {
     else if (s == ST_OK && worst == ST_UNKNOWN) worst = ST_OK;
     render();                                     // keep the flash going between devices
     consolePoll();
+    buttonPoll();
+    webPoll();
   }
   checking = false;
   uint32_t now = millis();
@@ -92,6 +128,7 @@ void setup() {
     consolePoll();
     delay(10);
   }
+  buttonBegin();                                  // short presses from now on show the IP address
   if (wantSetup) portalRun();                     // never returns
 
   WiFi.persistent(false);
@@ -100,6 +137,7 @@ void setup() {
   WiFi.setAutoReconnect(true);
   WiFi.begin(cfg.wifiSsid.c_str(), cfg.wifiPass.c_str());
   timeSetup();
+  webBegin(false);                                // the settings page at the board's IP
   t0 = millis();
   while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000) { consolePoll(); delay(50); }
   Serial.printf("Wi-Fi: %s\n", WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString().c_str() : "not connected yet");
@@ -111,6 +149,8 @@ void loop() {
   if (!checkedOnce || millis() - lastCheckAt >= cfg.checkEverySec * 1000UL) runCheck();
   updateLoop();
   consolePoll();
+  buttonPoll();
+  webPoll();
   render();
   delay(20);
 }
