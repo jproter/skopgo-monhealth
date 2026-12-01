@@ -149,7 +149,8 @@ static const uint16_t SCROLL_STEP_MS = 120;   // one column every 120 ms: a slow
 
 static String scrollText;
 static int scrollCols = 0;
-static uint32_t scrollStart = 0;
+static int scrollPos = 0;                     // text column at the display's left edge (starts at -8: off the right)
+static uint32_t scrollStepAt = 0;             // when the last column step was drawn
 static bool scrolling = false;
 
 static const Glyph* glyphFor(char c) {
@@ -173,13 +174,17 @@ void displayScroll(const String& text) {
   scrollText = text;
   scrollCols = 0;
   for (char c : text) if (const Glyph* g = glyphFor(c)) scrollCols += g->w + 1;
-  scrollStart = millis();
+  scrollPos = -8;
+  scrollStepAt = 0;
   scrolling = scrollCols > 0;
 }
 
 bool displayScrolling() {
   if (!scrolling) return false;
-  int offset = (int)((millis() - scrollStart) / SCROLL_STEP_MS) - 8;   // enters from the right edge
+  uint32_t now = millis();
+  if (scrollStepAt && now - scrollStepAt < SCROLL_STEP_MS) return true;   // not time for the next column yet
+  scrollStepAt = now;
+  int offset = scrollPos++;                   // exactly one column per step: never skips, even after a pause
   if (offset >= scrollCols) { scrolling = false; return false; }
   uint8_t frame[8] = {0};
   for (uint8_t c = 0; c < 8; c++) {

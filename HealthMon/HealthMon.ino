@@ -100,6 +100,7 @@ static void runCheck() {
     consolePoll();
     buttonPoll();
     webPoll();
+    while (displayScrolling()) { consolePoll(); webPoll(); delay(5); }   // let a started IP scroll finish smoothly
   }
   checking = false;
   uint32_t now = millis();
@@ -146,6 +147,13 @@ void setup() {
 
 void loop() {
   if (consoleWantsPortal) portalRun();            // never returns
+  buttonPoll();
+  if (displayScrolling()) {                       // no checks while the IP address rolls by
+    consolePoll();
+    webPoll();
+    delay(5);
+    return;
+  }
   if (!checkedOnce || millis() - lastCheckAt >= cfg.checkEverySec * 1000UL) runCheck();
   updateLoop();
   consolePoll();
