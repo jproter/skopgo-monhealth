@@ -79,6 +79,20 @@ const uint8_t CORNER[8] = {0b00000001, 0, 0, 0, 0, 0, 0, 0};
 
 static uint8_t shown[8];
 static bool shownValid = false;
+static uint8_t lastFrame[8];                  // the last frame asked for, before rotation (redrawn on a rotation change)
+static uint8_t quarterTurns = 0;              // image rotation: 0, 1 = 90 clockwise, 2 = 180, 3 = 90 counter-clockwise
+
+int16_t rotationDegrees(long degrees) {
+  long q = ((degrees % 360) + 360 + 45) % 360 / 90;   // nearest quarter turn, clockwise
+  return q == 3 ? -90 : (int16_t)(q * 90);
+}
+
+void displaySetRotation(int16_t degrees) {
+  int16_t d = rotationDegrees(degrees);
+  quarterTurns = d == -90 ? 3 : d / 90;
+  shownValid = false;
+  displayShow(lastFrame);
+}
 
 static void mxSend(uint8_t reg, uint8_t data) {
   digitalWrite(PIN_CS, LOW);
@@ -106,6 +120,7 @@ void displaySetBrightness(uint8_t brightness) {
 }
 
 void displayShow(const uint8_t frame[8]) {
+  if (frame != lastFrame) memcpy(lastFrame, frame, 8);
   uint8_t out[8];
   for (uint8_t pr = 0; pr < 8; pr++) {
     uint8_t bits = 0;
@@ -114,7 +129,13 @@ void displayShow(const uint8_t frame[8]) {
       if (TRANSPOSE) { uint8_t t = r; r = c; c = t; }
       if (FLIP_X) c = 7 - c;
       if (FLIP_Y) r = 7 - r;
-      if (frame[r] & (0x80 >> c)) bits |= (0x80 >> pc);
+      uint8_t sr = r, sc = c;                 // the frame pixel that lands at (r, c) once the image is rotated
+      switch (quarterTurns) {
+        case 1: sr = 7 - c; sc = r;     break;  //  90 clockwise
+        case 2: sr = 7 - r; sc = 7 - c; break;  // 180
+        case 3: sr = c;     sc = 7 - r; break;  //  90 counter-clockwise
+      }
+      if (frame[sr] & (0x80 >> sc)) bits |= (0x80 >> pc);
     }
     out[pr] = bits;
   }

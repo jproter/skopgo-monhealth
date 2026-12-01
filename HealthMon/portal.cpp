@@ -160,7 +160,14 @@ static void handleRoot() {
   b += F("</table>");
 
   b += F("<h2>Display</h2><label>Brightness (0 to 15)</label><input name=bright type=number min=0 max=15 value=\"");
-  b += String(cfg.brightness) + F("\"><label>Check every (seconds)</label><input name=every type=number min=5 max=3600 value=\"");
+  b += String(cfg.brightness) + F("\"><label>Image rotation</label><select name=rotation>");
+  {
+    static const int16_t ROT[] = {0, 90, 180, -90};
+    static const char* const ROT_LABEL[] = {"0\xC2\xB0 (as built)", "90\xC2\xB0 clockwise", "180\xC2\xB0", "-90\xC2\xB0 (counter-clockwise)"};
+    for (uint8_t i = 0; i < 4; i++)
+      b += "<option value=" + String(ROT[i]) + (cfg.rotation == ROT[i] ? " selected" : "") + ">" + ROT_LABEL[i] + "</option>";
+  }
+  b += F("</select><label>Check every (seconds)</label><input name=every type=number min=5 max=3600 value=\"");
   b += String(cfg.checkEverySec) + F("\">");
 
   b += F("<h2>Updates</h2><label><input type=checkbox name=auto_update");
@@ -239,6 +246,7 @@ static void handleSave() {
   if (apPass.length()) cfg.apPass = apPass;
   for (uint8_t i = 0; i < MAX_DEVICES; i++) cfg.dev[i] = devs[i];
   cfg.brightness = constrain(server.arg("bright").toInt(), 0, 15);
+  if (server.hasArg("rotation")) cfg.rotation = rotationDegrees(server.arg("rotation").toInt());
   cfg.checkEverySec = constrain(server.arg("every").toInt(), 5, 3600);
   cfg.autoUpdate = server.hasArg("auto_update");
   cfg.updateHour = constrain(server.arg("hour").toInt(), 0, 23);
@@ -247,6 +255,7 @@ static void handleSave() {
   notice = settingsSave() ? "Saved." : "Could not write the settings file.";
   if (!hotspot) fileUpdater.updateCredentials(WEB_USER, cfg.apPass);
   displaySetBrightness(cfg.brightness);
+  displaySetRotation(cfg.rotation);
   timeSetup();
   if (wifiChanged && cfg.wifiSsid.length()) {
     WiFi.disconnect();

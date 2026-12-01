@@ -119,6 +119,7 @@ void setup() {
   LittleFS.begin();
   bool saved = settingsLoad();
   displayInit(cfg.brightness);
+  displaySetRotation(cfg.rotation);
   displayShow(CORNER);                            // the setup window (and the orientation check)
   pinMode(PIN_FLASH, INPUT_PULLUP);
 

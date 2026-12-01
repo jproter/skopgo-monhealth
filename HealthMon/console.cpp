@@ -14,7 +14,7 @@ enum Menu : uint8_t {
   M_WIFI, M_WIFI_PICK, A_SSID, A_PASS,
   M_AP, A_AP_NAME, A_AP_PASS,
   M_DEVS, M_DEV, A_DEV_URL, A_DEV_NAME, A_DEV_KIND, A_DEV_SLOW,
-  M_DISPLAY, A_BRIGHT, A_EVERY,
+  M_DISPLAY, A_BRIGHT, A_EVERY, A_ROT,
   M_UPD, A_HOUR, A_TZ,
   A_FACTORY,
 };
@@ -238,8 +238,18 @@ static void draw() {
       Serial.println(F(" Display"));
       item(1, "Brightness: " + String(cfg.brightness) + " (0 to 15)");
       item(2, "Check every: " + String(cfg.checkEverySec) + " s");
+      item(3, "Image rotation: " + String(cfg.rotation) + " degrees");
       item(0, "Back");
       Serial.print(F("Choose: "));
+      break;
+
+    case A_ROT:
+      Serial.println(F(" Image rotation (from the image as built)"));
+      item(1, "0 degrees");
+      item(2, "90 degrees clockwise");
+      item(3, "180 degrees");
+      item(4, "-90 degrees (counter-clockwise)");
+      Serial.print(F("Choose (Enter = keep it): "));
       break;
 
     case A_BRIGHT:
@@ -467,7 +477,17 @@ static void handle(String in) {
       if (num && n == 0) { go(M_MAIN); return; }
       if (num && n == 1) { go(A_BRIGHT); return; }
       if (num && n == 2) { go(A_EVERY); return; }
+      if (num && n == 3) { go(A_ROT); return; }
       bad(); return;
+
+    case A_ROT: {
+      static const int16_t ROT[] = {0, 90, 180, -90};
+      if (t.isEmpty()) { go(M_DISPLAY); return; }
+      if (!parseInt(t, 1, 4, n)) { Serial.println(F("  1 to 4.")); draw(); return; }
+      cfg.rotation = ROT[n - 1]; displaySetRotation(cfg.rotation); save();
+      go(M_DISPLAY);
+      return;
+    }
 
     case A_BRIGHT:
       if (t.isEmpty()) { go(M_DISPLAY); return; }

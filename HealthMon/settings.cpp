@@ -54,6 +54,7 @@ bool settingsLoad() {
     else if (k == "ap_ssid")     cfg.apSsid = v;
     else if (k == "ap_pass")     cfg.apPass = v;
     else if (k == "brightness")  cfg.brightness = constrain(v.toInt(), 0, 15);
+    else if (k == "rotation")    cfg.rotation = rotationDegrees(v.toInt());
     else if (k == "check_every") cfg.checkEverySec = constrain(v.toInt(), 5, 3600);
     else if (k == "auto_update") cfg.autoUpdate = v == "1";
     else if (k == "update_hour") cfg.updateHour = constrain(v.toInt(), 0, 23);
@@ -91,6 +92,7 @@ bool settingsSave() {
   f.printf("ap_ssid=%s\n", clean(cfg.apSsid).c_str());
   f.printf("ap_pass=%s\n", clean(cfg.apPass).c_str());
   f.printf("brightness=%u\n", cfg.brightness);
+  f.printf("rotation=%d\n", cfg.rotation);
   f.printf("check_every=%u\n", cfg.checkEverySec);
   f.printf("auto_update=%d\n", cfg.autoUpdate ? 1 : 0);
   f.printf("update_hour=%u\n", cfg.updateHour);

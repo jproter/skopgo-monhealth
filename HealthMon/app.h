@@ -31,6 +31,7 @@ struct Settings {
   String   apSsid, apPass;              // the setup hotspot (Flash button at power-up)
   Device   dev[MAX_DEVICES];
   uint8_t  brightness = 4;              // 0..15
+  int16_t  rotation = 0;                // image rotation in degrees: 0, 90, 180 or -90 (clockwise is positive)
   uint16_t checkEverySec = 15;
   bool     autoUpdate = true;
   uint8_t  updateHour = 3;              // local hour of the daily update check
@@ -51,6 +52,8 @@ enum Status { ST_UNKNOWN, ST_OK, ST_ALARM, ST_DOWN };
 
 void displayInit(uint8_t brightness);
 void displaySetBrightness(uint8_t brightness);
+void displaySetRotation(int16_t degrees);         // 0, 90, 180 or -90; redraws what is shown
+int16_t rotationDegrees(long degrees);             // any angle -> the nearest of 0, 90, 180, -90
 void displayShow(const uint8_t frame[8]);          // row 0 = top, bit 7 = left column
 void displayScroll(const String& text);            // scroll digits and dots once, right to left
 bool displayScrolling();                           // true (and draws the next frame) while a scroll runs

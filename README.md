@@ -58,7 +58,7 @@ On the page:
 - **Wi-Fi:** the router to join, picked from a scan or typed in.
 - **Setup hotspot:** the name and password of the hotspot used for this setup.
 - **Monitored devices:** up to 10, each with a name, a URL, and a tick for whether it's monitored. The first one defaults to JOTA2 `http://10.2.1.5:8000/api/monitor`.
-- **Display:** brightness (0–15) and how often to check.
+- **Display:** brightness (0–15), image rotation (0°, 90°, 180° or −90°) and how often to check.
 - **Updates:** automatic update on or off, the hour of the daily check, and the time zone.
 - **Check devices now:** tests every saved device and shows each answer.
 - **Update now:** installs the latest GitHub release if it's newer.
@@ -102,7 +102,7 @@ Choose:
 | 2 Wi-Fi (router) | Pick a network from a scan or type its name, then its password; change the password |
 | 3 Setup hotspot | Its name and password |
 | 4 Monitored devices | List with on/off, last result and check type; `a` adds one (URL, name, check type, slow limit); a number opens it to rename, change the URL or check type or slow limit, switch monitoring, check it, or remove it |
-| 5 Display | Brightness (0–15), seconds between checks |
+| 5 Display | Brightness (0–15), seconds between checks, image rotation |
 | 6 Updates | Automatic daily update on/off, its hour, the time zone, update now |
 | 7 Check devices now | Asks every saved device and prints each answer |
 | 8 Live check log | Prints each device's answer at every check (off by default, so the menu stays readable) |
@@ -148,6 +148,8 @@ arduino-cli upload --fqbn esp8266:esp8266:nodemcuv2 -p /dev/cu.usbserial-XXXX He
 ## Orientation
 
 At power-up only the top-right LED lights. If a different corner lights, or the shapes come out sideways or mirrored, change `TRANSPOSE`, `FLIP_X` and `FLIP_Y` at the top of `HealthMon/display.cpp`.
+
+If the matrix is mounted turned, set **Image rotation** (settings page or serial menu 5 → 3) instead of rebuilding: 0°, 90° clockwise, 180° or −90° (counter-clockwise), measured from the image as built. Everything turns with it, including the check LED, the corner shown at power-up and the IP scroll, and the change shows at once.
 
 ## Serial log
 
