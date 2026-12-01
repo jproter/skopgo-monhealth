@@ -80,7 +80,7 @@ arduino-cli monitor -p /dev/cu.usbserial-0001 -c baudrate=115200
 ```
 ----------------------------------------------
  SkopGO HealthMon 1.3.0 - monitoring - OK
- Wi-Fi: connected to RTRW (10.2.1.40)
+ Wi-Fi: connected to MyNetwork (192.168.1.50)
 ----------------------------------------------
   1  Status
   2  Wi-Fi (router)
