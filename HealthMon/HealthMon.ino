@@ -6,7 +6,7 @@
 //   some device doesn't answer             -> exclamation mark, flashing 2 s on / 0.5 s off
 //
 // The top-right LED lights while a check runs and for 0.3 s after it, and during the 3 s start-up window.
-// RST: once = show the IP address, twice = setup hotspot, held 10-20 s = factory reset (button.cpp).
+// RST: once = show the IP address, twice = setup hotspot, held 10-20 s then once more = factory reset (button.cpp).
 // Without Wi-Fi (none saved, can't join it in 20 s, or lost for a minute) the setup hotspot opens by itself.
 // The serial console (115200 baud) is always listening: a numbered menu (Enter redraws it).
 // Wiring and setup: README.md.
@@ -19,6 +19,7 @@ static const uint32_t SETUP_WINDOW_MS = 3000;
 static const uint32_t JOIN_TIMEOUT_MS = 20000;   // no address by then at start-up: the setup hotspot opens
 static const uint32_t WIFI_LOST_MS    = 60000;   // Wi-Fi lost this long while monitoring: the setup hotspot opens
 static const uint32_t HOLD_WAIT_MS    = 20000;   // how long to wait for the internet time to judge a RST hold
+static const uint32_t ERASE_ASK_MS    = 8000;    // after a 10-20 s hold: how long a RST press confirms the reset
 static const uint32_t FLASH_ON_MS     = 2000;
 static const uint32_t FLASH_OFF_MS    = 500;
 static const uint32_t CHECK_LED_MS    = 300;
@@ -91,11 +92,31 @@ void runCheck() {
   }
 }
 
+static const uint8_t ERASE_X[8] = {
+  0b10000001, 0b01000010, 0b00100100, 0b00011000, 0b00011000, 0b00100100, 0b01000010, 0b10000001,
+};
+
+// After a 10-20 s hold: the X flashes, and a RST press within 8 s confirms (it's seen at the next start).
+static void askToErase() {
+  Serial.println(F("\nRST was held 10-20 s: press RST once more within 8 s to erase every setting"));
+  rstAskErase(true);
+  uint32_t t0 = millis();
+  while (millis() - t0 < ERASE_ASK_MS) {
+    if ((millis() - t0) % 500 < 300) displayShow(ERASE_X);
+    else displayAll(false);
+    consolePoll();
+    webPoll();
+    delay(20);
+  }
+  rstAskErase(false);
+  Serial.println(F("Not confirmed: nothing erased"));
+}
+
 // After a single RST press: wait for the internet time to tell a 10-20 s hold (factory reset) from a press (IP).
 static void afterRstPress() {
   if (!ipAfterStart) return;
   int8_t v = rstHoldVerdict();
-  if (v == 1) factoryReset();
+  if (v == 1) askToErase();
   if (v == -1 && millis() - joinedAt < HOLD_WAIT_MS) return;
   ipAfterStart = false;
   showIp();
@@ -119,6 +140,7 @@ void setup() {
   bool saved = settingsLoad();
   displayInit(cfg.brightness, cfg.wiring);
   displaySetRotation(cfg.rotation);
+  if (rstEraseConfirmed()) factoryReset();         // RST pressed while the X flashed: never returns
   Serial.printf("Wiring: %s\n", wiringName(cfg.wiring));
   if (presses) Serial.printf("RST pressed %u time%s\n", presses, presses == 1 ? "" : "s");
 

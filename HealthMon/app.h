@@ -70,6 +70,7 @@ int16_t rotationDegrees(long degrees);             // any angle -> the nearest o
 void displayShow(const uint8_t frame[8]);          // row 0 = top, bit 7 = left column
 void displayGlyph(char c);                         // one digit in the middle, with the top-right LED lit
 void displayAll(bool on);                          // every LED on or off
+void displayTest();                                // light the matrix in four steps (about 8 s), then restore it
 void displayScroll(const String& text);            // scroll digits and dots once, right to left
 bool displayScrolling();                           // true (and draws the next frame) while a scroll runs
 
@@ -101,6 +102,8 @@ void webPoll();                        // call often
 uint8_t rstBegin();                    // first thing at start-up: RST presses in a row that led here (0 = none)
 void    rstWindowOver();               // the start-up window is over: the next RST press starts a new count
 int8_t  rstHoldVerdict();              // 1 = RST was held 10-20 s, 0 = not, -1 = no internet time yet, -2 = can't tell
+void    rstAskErase(bool on);          // while on, a RST press confirms the factory reset (checked at the next start)
+bool    rstEraseConfirmed();           // this start is that confirming press
 bool    flashDown();                   // the Flash button is held now (wired NodeMCU only)
 void    buttonBegin();                 // from now on, short Flash presses show the IP address (wired NodeMCU only)
 void    buttonPoll();                  // call often

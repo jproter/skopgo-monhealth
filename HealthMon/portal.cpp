@@ -23,7 +23,7 @@ static bool hotspot = false;            // serving the setup hotspot (true) or t
 static bool serverStarted = false;
 static PortalReason portalWhy = PORTAL_ASKED;
 static uint32_t lastHit = 0;
-static bool pendingUpdate = false, pendingRestart = false, pendingFactory = false;
+static bool pendingUpdate = false, pendingRestart = false, pendingFactory = false, pendingTest = false;
 static uint32_t pendingAt = 0;
 bool consoleInPortal = false;
 
@@ -470,6 +470,13 @@ static void handleCheck() {
   ok(F("Checked."));
 }
 
+static void handleDisplayTest() {
+  if (!guard()) return;
+  pendingTest = true;
+  pendingAt = millis();
+  ok(F("Watch the display: all LEDs for 3 s, then each row, each column, and all LEDs again."));
+}
+
 static void handleShowIp() {
   if (!guard()) return;
   showIp();
@@ -570,6 +577,7 @@ void webBegin(bool setupHotspot) {
     server.on("/api/wiring", HTTP_POST, handleWiring);
     server.on("/api/check", HTTP_POST, handleCheck);
     server.on("/api/show-ip", HTTP_POST, handleShowIp);
+    server.on("/api/display-test", HTTP_POST, handleDisplayTest);
     server.on("/api/update-now", HTTP_POST, handleUpdateNow);
     server.on("/api/restart", HTTP_POST, handleRestart);
     server.on("/api/factory", HTTP_POST, handleFactory);
@@ -593,6 +601,10 @@ void webPoll() {
   if (pendingUpdate && now - pendingAt > 500) {
     pendingUpdate = false;
     Serial.println(updateNow());                            // restarts the board when it installs
+  }
+  if (pendingTest && now - pendingAt > 300) {
+    pendingTest = false;
+    displayTest();
   }
   if (pendingRestart && now - pendingAt > 1000) ESP.restart();
   if (pendingFactory && now - pendingAt > 1000) factoryReset();

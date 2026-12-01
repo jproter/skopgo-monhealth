@@ -268,6 +268,9 @@ dialog::backdrop{background:rgba(10,15,30,.5)}
     <div class="actions"><button class="btn primary" id="bDisp">Save display</button></div>
    </div>
    <div class="card">
+    <div class="head"><div><h2>Display test</h2><p class="muted small">Lights every LED at full brightness for 3 s (the chip's own test), then each row, each column, and every LED at the set brightness. About 8 s. If nothing lights, check the module's power (VCC on 5V, GND on G) and its CLK, CS and DIN pins.</p></div><button class="btn" id="bTest">Run test</button></div>
+   </div>
+   <div class="card">
     <h2>What the display shows</h2>
     <div class="list wrap" style="margin-top:14px">
      <div class="item"><div class="m"><div class="t">Smiley, steady</div></div><div class="d">Every monitored device is fine</div></div>
@@ -312,7 +315,7 @@ dialog::backdrop{background:rgba(10,15,30,.5)}
     <div class="trow"><div><h2>Sign out</h2><p class="muted small" style="margin-top:3px">You're signed out by yourself after 8 hours without using the page.</p></div><button class="btn" data-logout>Sign out</button></div>
    </div>
    <div class="card">
-    <h2>Forgot it?</h2><p class="muted small" style="margin-top:6px">In the serial menu (USB, 115200 baud), option 12 removes the password; the next sign-in sets a new one. A factory reset (RST held 10 to 20 s) erases it with every other setting.</p>
+    <h2>Forgot it?</h2><p class="muted small" style="margin-top:6px">In the serial menu (USB, 115200 baud), option 12 removes the password; the next sign-in sets a new one. A factory reset (RST held 10 to 20 s, then pressed once more while the X flashes) erases it with every other setting.</p>
    </div>
   </section>
 
@@ -367,7 +370,7 @@ function bars(r){const n=r>-60?4:r>-70?3:r>-80?2:1;return'<span class="bars">'+[
 function guide(){const ap=(S&&S.ap.ssid)||INFO.ap||'HealthMon-…',wired=(S?S.wiring:INFO.wiring)==1;
  const g=[['Press once','The board restarts and, once it is on Wi-Fi, scrolls its IP address across the display. Without Wi-Fi it opens the setup hotspot instead.'],
  ['Press twice','Press again while the display shows <b>1</b> (the first 3 seconds): the setup hotspot <b>'+H(ap)+'</b> opens. Join it and open <span class="mono">192.168.4.1</span>.'],
- ['Hold 10–20 s','Then let go: factory reset, every setting erased. The hold is timed with the internet clock, so it only works when the board was online before.'],
+ ['Hold 10–20 s','Then let go. Once the board is back online it flashes an <b>X</b> for 8 s: press RST once more to erase every setting. The hold is timed with the internet clock, so it only works when the board was online before.'],
  ['No Wi-Fi','If the board can\'t join its network within 20 seconds of starting, or loses it for a minute, the setup hotspot opens by itself.']];
  if(wired)g.push(['Flash','A short press (0.5–2 s) scrolls the IP address. Pressed while the top-right LED is lit at start-up, it opens the setup hotspot.']);
  const h=g.map(([k,t])=>`<div class="gi"><span class="gk">${k}</span><p>${t}</p></div>`).join('');$('#guideA').innerHTML=h;$('#guideB').innerHTML=h}
@@ -455,6 +458,7 @@ $('#dBright').oninput=e=>$('#dBrightV').textContent=e.target.value;
 $$('#dRot button').forEach(b=>b.onclick=()=>setSeg(b.dataset.v));
 $('#bDisp').onclick=e=>{const r=$('#dRot .on');busy(e.currentTarget,async()=>{const x=await api('/api/display',{bright:$('#dBright').value,rotation:r?r.dataset.v:0,every:$('#dEvery').value});toast(x.message);await load(true)})};
 
+$('#bTest').onclick=e=>busy(e.currentTarget,async()=>{const r=await api('/api/display-test',{});toast(r.message);await new Promise(x=>setTimeout(x,8500))});
 $('#bUpd').onclick=e=>busy(e.currentTarget,async()=>{const r=await api('/api/updates',{auto:$('#uAuto').checked?1:0,hour:$('#uHour').value,tz:$('#uTz').value});toast(r.message);await load(true)});
 $('#bUpNow').onclick=e=>busy(e.currentTarget,async()=>{const r=await api('/api/update-now',{});toast(r.message);setTimeout(()=>load(true).catch(()=>{}),15000)});
 $('#bFw').onclick=e=>{const f=$('#fwFile').files[0];if(!f)return toast('Choose a .bin file first.',1);const b=e.currentTarget,bar=$('#fwBar');b.disabled=true;bar.hidden=false;

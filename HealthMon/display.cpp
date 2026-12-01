@@ -98,33 +98,86 @@ void displaySetRotation(int16_t degrees) {
   displayShow(lastFrame);
 }
 
+// Bits go out at about 250 kHz, well under the MAX7219's 10 MHz: the module runs on 5 V and reads the ESP8266's 3.3 V
+// as high only just, so slow, settled edges are safer, above all over wires.
+static void shiftByte(uint8_t b) {
+  for (int8_t i = 7; i >= 0; i--) {
+    digitalWrite(PIN_DIN, (b >> i) & 1);
+    delayMicroseconds(1);
+    digitalWrite(PIN_CLK, HIGH);
+    delayMicroseconds(1);
+    digitalWrite(PIN_CLK, LOW);
+  }
+}
+
 static void mxSend(uint8_t reg, uint8_t data) {
   digitalWrite(PIN_CS, LOW);
-  shiftOut(PIN_DIN, PIN_CLK, MSBFIRST, reg);
-  shiftOut(PIN_DIN, PIN_CLK, MSBFIRST, data);
-  digitalWrite(PIN_CS, HIGH);
+  delayMicroseconds(1);
+  shiftByte(reg);
+  shiftByte(data);
+  delayMicroseconds(1);
+  digitalWrite(PIN_CS, HIGH);                 // the MAX7219 takes the 16 bits on this rising edge
   if (dinRestsHigh) digitalWrite(PIN_DIN, HIGH);
+}
+
+static uint8_t brightnessNow = 4;
+static uint32_t configSentAt = 0;
+
+// The chip's set-up. It's sent again every few seconds (displayShow), so a module that missed it, or lost it to a
+// power dip, comes back by itself.
+static void mxConfig() {
+  mxSend(0x0F, 0x00);           // display test off
+  mxSend(0x09, 0x00);           // no BCD decode: raw LEDs
+  mxSend(0x0B, 0x07);           // scan all 8 rows
+  mxSend(0x0A, brightnessNow & 0x0F);
+  mxSend(0x0C, 0x01);           // normal operation (not shut down)
+  configSentAt = millis();
 }
 
 void displayInit(uint8_t brightness, uint8_t wiring) {
   if (wiring == WIRING_WIRED) { PIN_DIN = D7; PIN_CLK = D5; PIN_CS = D6; dinRestsHigh = false; }
   else                        { PIN_DIN = D4; PIN_CLK = D2; PIN_CS = D3; dinRestsHigh = true; }
   digitalWrite(PIN_CS, HIGH);
+  digitalWrite(PIN_CLK, LOW);
   digitalWrite(PIN_DIN, dinRestsHigh ? HIGH : LOW);
   pinMode(PIN_DIN, OUTPUT);
   pinMode(PIN_CLK, OUTPUT);
   pinMode(PIN_CS, OUTPUT);
-  mxSend(0x0F, 0x00);           // display test off
-  mxSend(0x09, 0x00);           // no BCD decode: raw LEDs
-  mxSend(0x0B, 0x07);           // scan all 8 rows
-  displaySetBrightness(brightness);
-  mxSend(0x0C, 0x01);           // normal operation
+  brightnessNow = brightness;
+  mxConfig();
   for (uint8_t r = 1; r <= 8; r++) mxSend(r, 0x00);
   shownValid = false;
 }
 
 void displaySetBrightness(uint8_t brightness) {
+  brightnessNow = brightness;
   mxSend(0x0A, brightness & 0x0F);
+}
+
+// Lights the matrix in four steps, printing each on the serial port. Takes about 8 s, then shows what it showed before.
+void displayTest() {
+  Serial.println(F("\n[display] test 1/4: all LEDs at full brightness (the chip's own test mode), 3 s"));
+  mxSend(0x0F, 0x01);
+  delay(3000);
+  mxSend(0x0F, 0x00);
+  mxConfig();
+  Serial.println(F("[display] test 2/4: each row, top to bottom"));
+  for (uint8_t r = 0; r < 8; r++) {
+    for (uint8_t i = 0; i < 8; i++) mxSend(i + 1, i == r ? 0xFF : 0x00);
+    delay(200);
+  }
+  Serial.println(F("[display] test 3/4: each column, left to right"));
+  for (uint8_t c = 0; c < 8; c++) {
+    for (uint8_t i = 0; i < 8; i++) mxSend(i + 1, 0x80 >> c);
+    delay(200);
+  }
+  Serial.printf("[display] test 4/4: all LEDs at the set brightness (%u of 15), 2 s\n", brightnessNow);
+  for (uint8_t i = 0; i < 8; i++) mxSend(i + 1, 0xFF);
+  delay(2000);
+  Serial.println(F("[display] test done"));
+  mxConfig();
+  shownValid = false;
+  displayShow(lastFrame);
 }
 
 void displayShow(const uint8_t frame[8]) {
@@ -146,6 +199,10 @@ void displayShow(const uint8_t frame[8]) {
       if (frame[sr] & (0x80 >> sc)) bits |= (0x80 >> pc);
     }
     out[pr] = bits;
+  }
+  if (millis() - configSentAt > 5000) {        // re-send the set-up and every row now and then
+    mxConfig();
+    shownValid = false;
   }
   for (uint8_t r = 0; r < 8; r++) {
     if (!shownValid || out[r] != shown[r]) {

@@ -130,6 +130,7 @@ static void draw() {
       item(10, "Restart");
       item(11, "Factory reset");
       item(12, String("Settings page password: ") + (cfg.webHash.length() ? "set (remove it)" : "not set yet"));
+      item(13, "Display test");
       Serial.print(F("Choose: "));
       break;
 
@@ -242,6 +243,7 @@ static void draw() {
       item(2, "Check every: " + String(cfg.checkEverySec) + " s");
       item(3, "Image rotation: " + String(cfg.rotation) + " degrees");
       item(4, String("Wiring: ") + wiringName(cfg.wiring));
+      item(5, "Display test");
       item(0, "Back");
       Serial.print(F("Choose: "));
       break;
@@ -353,6 +355,7 @@ static void handle(String in) {
           if (cfg.webHash.isEmpty()) { Serial.println(F("  There's no password: the next sign-in sets one.")); draw(); return; }
           go(A_WEBPASS);
           return;
+        case 13: displayTest(); draw(); return;
       }
       bad(); return;
 
@@ -497,6 +500,7 @@ static void handle(String in) {
       if (num && n == 2) { go(A_EVERY); return; }
       if (num && n == 3) { go(A_ROT); return; }
       if (num && n == 4) { go(A_WIRING); return; }
+      if (num && n == 5) { displayTest(); draw(); return; }
       bad(); return;
 
     case A_ROT: {

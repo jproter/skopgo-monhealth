@@ -42,24 +42,33 @@ No wires. On one side of the D1 mini, the last five pins are D2, D3, D4, G and 5
 | CS | D3 | 0 |
 | DIN | D4 | 2 |
 | GND | G | |
-| VCC | 5V | |
+| VCC | 5V, through a diode (see *Power*) | |
 
 ![The D1 mini soldered straight onto the module](docs/solda-direta-d1-mini.png)
 
 1. Leave the module's input pins as they are. Cut off the output (DOUT) header if you want it smaller; it isn't used.
 2. Put the five pins through the D1 mini's D2 to 5V holes. The ESP-12 side faces up, and the D1 mini lies flat behind the display.
 3. **Before soldering, check that VCC lands on 5V and GND on G.** If the order comes out reversed, the D1 mini is the wrong way up.
-4. Solder the five joints and trim the pins.
+4. Solder the five joints and trim the pins. For VCC, bend the module's pin away from the 5V hole and put the diode in its place (see *Power*).
 
 The matrix's weight sits in front of the D1 mini, so the display tips forward on its own. Bend the pins so it leans back about 15°, or give it a foot.
 
 D3 and D4 must be high when the board powers up. The D1 mini's pull-ups keep them so, as the MAX7219's inputs don't pull them down. D4 also drives the D1 mini's blue LED, so the firmware leaves DIN high between transfers to keep it off.
 
+### Power
+
+The MAX7219 reads an input as high only above 0.7 × its supply. At 5 V that's 3.5 V, but the ESP8266 sends 3.3 V: the module then misreads bits and flickers with every LED nearly on, or stays dark. Two ways out:
+
+- **A diode in series with VCC (recommended):** a 1N4001 to 1N4007 from the board's 5V to the module's VCC, its band towards the module. It drops about 0.7 V, so the module runs on about 4.3 V (inside its 4.0–5.5 V range) and 3.3 V counts as high. The NodeMCU's VIN already has a diode like it, which is why that board worked on VIN.
+- **VCC on 3V3:** it works and is steady, a bit dimmer, but it's below the MAX7219's 4 V minimum, and every LED at full brightness (the display test's first step) draws more than the D1 mini's 3.3 V regulator likes alongside Wi-Fi.
+
+Not a Schottky diode (1N5817, 1N5819): it drops only about 0.3 V, which leaves the signals at the edge again. Nor a 1N4148: with every LED lit the module draws up to about 300 mA, more than it is made for.
+
 ### Wired (NodeMCU, or a D1 mini on a breadboard)
 
 | MAX7219 module | NodeMCU / D1 mini |
 |---|---|
-| VCC | VIN (NodeMCU) or 5V (D1 mini), 5 V from USB |
+| VCC | VIN (NodeMCU, already behind a diode) or 5V through a diode (D1 mini; see *Power*) |
 | GND | G |
 | DIN | D7 |
 | CS | D6 |
@@ -83,9 +92,11 @@ The RST button restarts the board, so the board tells the presses apart when it 
 |---|---|
 | Once | The board restarts and, once it's on Wi-Fi, scrolls its IP address. Without Wi-Fi it opens the setup hotspot. |
 | Twice | Press again while the display shows **1** (the 3 s start-up window): the setup hotspot opens. |
-| Held 10 to 20 s, then let go | Factory reset: every setting is erased, the page's password included. The board restarts into the setup hotspot. |
+| Held 10 to 20 s, then let go | Once it's back online, the display flashes an **X** for 8 s. Press RST once more then: factory reset, every setting erased (the page's password included), and the board restarts into the setup hotspot. Without that press nothing is erased. |
 
 While RST is held the chip is stopped, so it can't time the hold itself. The board notes the internet time every 0.2 s, and after the next start-up, once it knows the time again, the gap is the hold. So the hold only works when the board was online with the time known before the press, and gets back online after it (it waits up to 20 s for the time). Otherwise a long hold counts as one press. Without Wi-Fi, use the factory reset on the settings page or in the serial menu instead.
+
+Flashing over USB also stops the board for 10 to 20 s and ends with a reset on the RST line. So a start right after a firmware change is never taken for a hold, and even a real hold needs the confirming press, which a flash never makes.
 
 ### Flash (wired NodeMCU only)
 
@@ -128,7 +139,7 @@ The sign-in screen also explains the RST button. After 5 wrong passwords in a ro
 | Status | Overall result, when it last checked, Wi-Fi, address, signal and time, each device's last answer. **Check now** and **Show IP on display**. |
 | Devices | Up to 10, each with a name, URL, check type, slow limit (web pages) and an on/off switch. Add and remove. |
 | Network | The Wi-Fi to join, picked from a scan or typed in, and the setup hotspot's name and password. |
-| Display | Brightness (0–15), image rotation (0°, 90°, 180° or −90°), seconds between checks. |
+| Display | Brightness (0–15), image rotation (0°, 90°, 180° or −90°), seconds between checks, and the display test. |
 | Updates | Automatic daily update, its hour and time zone, **Update now**, and installing a `.bin` file. |
 | Access | Changing the password, signing out. |
 | System | Board details, the wiring, the RST guide, **Restart** and **Factory reset** (type `ERASE` to confirm). |
@@ -142,8 +153,10 @@ Settings live in the board's flash (LittleFS) and survive updates.
 The USB serial port (115200 baud) always runs a numbered menu: while monitoring, in the setup hotspot and during start-up. Everything on the settings page is in it, and changes are saved straight away. Type a number and press Enter. Enter on its own redraws the menu, and 0 goes back.
 
 ```bash
-arduino-cli monitor -p /dev/cu.usbserial-0001 -c baudrate=115200
+arduino-cli monitor -p /dev/cu.usbserial-0001 -c baudrate=115200 -c dtr=off -c rts=off
 ```
+
+Keep `dtr=off` and `rts=off`: the board's reset and programming-mode circuit listens to those lines, and opening the port with them on can leave it in its USB bootloader instead of running HealthMon.
 
 ```
 ----------------------------------------------
@@ -162,6 +175,7 @@ arduino-cli monitor -p /dev/cu.usbserial-0001 -c baudrate=115200
  10  Restart
  11  Factory reset
  12  Settings page password: set (remove it)
+ 13  Display test
 Choose:
 ```
 
@@ -171,7 +185,7 @@ Choose:
 | 2 Wi-Fi (router) | Pick a network from a scan or type its name, then its password; change the password |
 | 3 Setup hotspot | Its name and password |
 | 4 Monitored devices | List with on/off, last result and check type; `a` adds one (URL, name, check type, slow limit); a number opens it to rename, change the URL or check type or slow limit, switch monitoring, check it, or remove it |
-| 5 Display | Brightness (0–15), seconds between checks, image rotation, wiring |
+| 5 Display | Brightness (0–15), seconds between checks, image rotation, wiring, display test |
 | 6 Updates | Automatic daily update on/off, its hour, the time zone, update now |
 | 7 Check devices now | Asks every saved device and prints each answer |
 | 8 Live check log | Prints each device's answer at every check (off by default, so the menu stays readable) |
@@ -179,6 +193,7 @@ Choose:
 | 10 Restart | |
 | 11 Factory reset | Erases every setting after you type `YES` |
 | 12 Settings page password | Removes it after you type `YES`; the next sign-in sets a new one |
+| 13 Display test | Same as on the settings page (see *Display test*) |
 
 Passwords show as `*` while you type them.
 
@@ -218,6 +233,19 @@ arduino-cli upload --fqbn esp8266:esp8266:d1_mini -p /dev/cu.usbserial-XXXX Heal
 ```
 
 For a NodeMCU, use `esp8266:esp8266:nodemcuv2`.
+
+## Display test
+
+Settings page **Display → Run test**, or serial menu 13. In about 8 s, printing each step on the serial port:
+
+1. every LED at full brightness for 3 s, from the MAX7219's own test mode;
+2. each row, top to bottom;
+3. each column, left to right;
+4. every LED at the set brightness for 2 s.
+
+Then the display goes back to what it showed. If step 1 stays dark, the module gets no power or no data: check VCC on 5V (VIN on a NodeMCU), GND on G, and CLK, CS and DIN on the pins of the wiring in use. If step 1 lights but the rest doesn't, the data reaches the module only unreliably.
+
+The firmware also sends the module its set-up again every 5 s, so a module that missed it at start-up comes back by itself.
 
 ## Orientation
 
