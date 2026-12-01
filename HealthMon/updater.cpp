@@ -108,7 +108,7 @@ void updateLoop() {
   if (!timeKnown(t)) return;
   if (t.tm_hour == cfg.updateHour && t.tm_yday != doneDay) {
     doneDay = t.tm_yday;                          // once a day, at the chosen hour
-    Serial.println("update: scheduled check");
-    Serial.println(updateNow());
+    String r = updateNow();
+    if (consoleLog) Serial.printf("\n[update] %s\n", r.c_str());
   }
 }

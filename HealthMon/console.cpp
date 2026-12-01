@@ -1,45 +1,38 @@
-// Serial console (115200 baud), always listening: while monitoring, in the setup portal and during start-up.
-// Every setting of the setup page can be read and changed here. Changes are saved at once. Type "help".
+// Serial console (115200 baud): a numbered menu, always listening — while monitoring, in the setup hotspot and
+// during start-up. Every setting of the setup page is here. Changes are saved at once. Enter redraws the menu.
+//
+// It never blocks the main loop: each line typed is handled by the menu state it was typed in.
 #include <ESP8266WiFi.h>
 #include <LittleFS.h>
 #include "app.h"
 
+bool consoleLog = false;               // print every check as it happens
+bool consoleWantsPortal = false;       // the main loop opens the setup hotspot
+
+enum Menu : uint8_t {
+  M_MAIN,
+  M_WIFI, M_WIFI_PICK, A_SSID, A_PASS,
+  M_AP, A_AP_NAME, A_AP_PASS,
+  M_DEVS, M_DEV, A_DEV_URL, A_DEV_NAME,
+  M_DISPLAY, A_BRIGHT, A_EVERY,
+  M_UPD, A_HOUR, A_TZ,
+  A_FACTORY,
+};
+
+static Menu menu = M_MAIN;
 static String line;
 static bool lastWasCR = false;
+static int8_t devIdx = -1;             // device being edited (0-based)
+static bool adding = false;            // A_DEV_URL / A_DEV_NAME for a new device
+static bool passIsNew = false;         // A_PASS right after choosing a network: Enter = open network
+static const uint8_t MAX_SCAN = 15;
+static String scanned[MAX_SCAN];
+static uint8_t scanCount = 0;
 
-static void prompt() { Serial.print(F("> ")); }
-
-static void help() {
-  Serial.print(F(
-    "\nHealthMon " FW_VERSION " serial console. Settings are saved as soon as they change.\n"
-    "  help                     this list\n"
-    "  status                   version, Wi-Fi, time, last result of each device\n"
-    "  show                     all settings\n"
-    "  set wifi <name>          router to join (the rest of the line, spaces allowed)\n"
-    "  set pass <password>      router password (nothing after 'pass' = open network)\n"
-    "  set ap <name>            setup hotspot name\n"
-    "  set appass <password>    setup hotspot password (8 or more characters)\n"
-    "  set bright <0-15>        display brightness\n"
-    "  set every <5-3600>       seconds between checks\n"
-    "  set auto <on|off>        daily automatic update\n"
-    "  set hour <0-23>          hour of the daily update check\n"
-    "  set tz <number|POSIX>    time zone: a number from 'tz', or a POSIX TZ string\n"
-    "  tz                       list the time zones\n"
-    "  dev                      list the monitored devices\n"
-    "  dev <1-10> url <url>     set a device's URL (http:// or https://)\n"
-    "  dev <1-10> name <name>   set a device's name\n"
-    "  dev <1-10> on|off        monitor it or not\n"
-    "  dev <1-10> clear         remove it\n"
-    "  scan                     list nearby Wi-Fi networks\n"
-    "  check                    ask every saved device now\n"
-    "  update                   install the latest GitHub release if it's newer\n"
-    "  setup                    open the setup hotspot now\n"
-    "  restart                  restart the board\n"
-    "  factory confirm          erase all settings and restart\n"));
-}
+static const char* RULE = "----------------------------------------------";
 
 static const char* onOff(bool b) { return b ? "on" : "off"; }
-static const char* secret(const String& s) { return s.length() ? "(set)" : "(none)"; }
+static const char* secret(const String& s) { return s.length() ? "set" : "none"; }
 
 static String tzLabel() {
   for (uint8_t i = 0; i < TZ_COUNT; i++)
@@ -47,147 +40,48 @@ static String tzLabel() {
   return cfg.tz;
 }
 
-static void listDevices() {
-  bool any = false;
-  for (uint8_t i = 0; i < MAX_DEVICES; i++) {
-    const Device& d = cfg.dev[i];
-    if (d.url.isEmpty()) continue;
-    any = true;
-    Serial.printf("  %2u  [%s]  %-16s %s\n", i + 1, d.enabled ? "on " : "off", d.name.c_str(), d.url.c_str());
-  }
-  if (!any) Serial.println(F("  (no devices)"));
-}
-
-static void show() {
-  Serial.printf("  wifi    %s\n  pass    %s\n", cfg.wifiSsid.c_str(), secret(cfg.wifiPass));
-  Serial.printf("  ap      %s\n  appass  %s\n", cfg.apSsid.c_str(), secret(cfg.apPass));
-  Serial.printf("  bright  %u\n  every   %u s\n", cfg.brightness, cfg.checkEverySec);
-  Serial.printf("  auto    %s\n  hour    %02u:00\n  tz      %s\n", onOff(cfg.autoUpdate), cfg.updateHour, tzLabel().c_str());
-  Serial.println(F("  devices:"));
-  listDevices();
-}
-
-static void status() {
-  Serial.printf("  firmware  %s\n", FW_VERSION);
-  Serial.printf("  mode      %s\n", consoleInPortal ? "setup hotspot" : "monitoring");
-  if (WiFi.status() == WL_CONNECTED)
-    Serial.printf("  wifi      connected to %s, %s, %d dBm\n", WiFi.SSID().c_str(), WiFi.localIP().toString().c_str(), WiFi.RSSI());
-  else
-    Serial.printf("  wifi      not connected%s\n", cfg.wifiSsid.isEmpty() ? " (no network saved)" : "");
-  Serial.printf("  time      %s\n", localTimeText().c_str());
-  Serial.printf("  overall   %s\n", statusName(overallStatus));
-  Serial.printf("  update    %s\n", updateLastResult().c_str());
-  for (uint8_t i = 0; i < MAX_DEVICES; i++) {
-    const Device& d = cfg.dev[i];
-    if (d.url.isEmpty()) continue;
-    Serial.printf("  %2u %-16s %-6s %s\n", i + 1, d.name.c_str(), d.enabled ? statusName(lastStatus[i]) : "off",
-                  d.enabled ? lastDetail[i].c_str() : "not monitored");
-  }
+static String wifiLine() {
+  if (WiFi.status() == WL_CONNECTED) return "connected to " + WiFi.SSID() + " (" + WiFi.localIP().toString() + ")";
+  if (cfg.wifiSsid.isEmpty()) return "no network saved";
+  return "not connected to " + cfg.wifiSsid;
 }
 
 static void save() {
-  Serial.println(settingsSave() ? F("  saved") : F("  could not write the settings file"));
+  if (!settingsSave()) Serial.println(F("  Could not write the settings file."));
+  else Serial.println(F("  Saved."));
 }
 
 static void rejoin() {
   if (cfg.wifiSsid.isEmpty()) return;
   WiFi.disconnect();
   WiFi.begin(cfg.wifiSsid.c_str(), cfg.wifiPass.c_str());
-  Serial.printf("  joining %s\n", cfg.wifiSsid.c_str());
+  Serial.printf("  Joining %s...\n", cfg.wifiSsid.c_str());
 }
 
-// "word rest of line" -> word, rest
-static void split(const String& s, String& head, String& rest) {
-  int sp = s.indexOf(' ');
-  head = sp < 0 ? s : s.substring(0, sp);
-  rest = sp < 0 ? String() : s.substring(sp + 1);
-  head.toLowerCase();
-}
-
-static bool parseInt(const String& v, long lo, long hi, long& out) {
-  String t = v;
-  t.trim();
-  if (t.isEmpty()) return false;
-  for (char c : t) if (!isDigit(c)) return false;
-  out = t.toInt();
+static bool parseInt(String v, long lo, long hi, long& out) {
+  v.trim();
+  if (v.isEmpty() || v.length() > 6) return false;
+  for (char c : v) if (!isDigit(c)) return false;
+  out = v.toInt();
   return out >= lo && out <= hi;
 }
 
-static void doSet(const String& args) {
-  String key, val;
-  split(args, key, val);
-  long n;
-  if (key == "wifi") {
-    val.trim();
-    if (val.isEmpty()) { Serial.println(F("  give a network name")); return; }
-    cfg.wifiSsid = val; save(); rejoin();
-  } else if (key == "pass") {
-    cfg.wifiPass = val; save(); rejoin();
-  } else if (key == "ap") {
-    val.trim();
-    if (val.isEmpty() || val.length() > 32) { Serial.println(F("  1 to 32 characters")); return; }
-    cfg.apSsid = val; save(); Serial.println(F("  used at the next setup"));
-  } else if (key == "appass") {
-    if (val.length() < 8 || val.length() > 63) { Serial.println(F("  8 to 63 characters")); return; }
-    cfg.apPass = val; save(); Serial.println(F("  used at the next setup"));
-  } else if (key == "bright") {
-    if (!parseInt(val, 0, 15, n)) { Serial.println(F("  0 to 15")); return; }
-    cfg.brightness = n; displaySetBrightness(cfg.brightness); save();
-  } else if (key == "every") {
-    if (!parseInt(val, 5, 3600, n)) { Serial.println(F("  5 to 3600 seconds")); return; }
-    cfg.checkEverySec = n; save();
-  } else if (key == "auto") {
-    val.trim(); val.toLowerCase();
-    if (val != "on" && val != "off") { Serial.println(F("  on or off")); return; }
-    cfg.autoUpdate = val == "on"; save();
-  } else if (key == "hour") {
-    if (!parseInt(val, 0, 23, n)) { Serial.println(F("  0 to 23")); return; }
-    cfg.updateHour = n; save();
-  } else if (key == "tz") {
-    val.trim();
-    if (parseInt(val, 1, TZ_COUNT, n)) cfg.tz = TZ_OPTIONS[n - 1].posix;
-    else if (val.length()) cfg.tz = val;
-    else { Serial.println(F("  give a number from 'tz' or a POSIX TZ string")); return; }
-    timeSetup(); save();
-    Serial.printf("  time zone %s\n", tzLabel().c_str());
-  } else {
-    Serial.println(F("  unknown setting; type help"));
+static void item(int n, const String& text) { Serial.printf(" %2d  %s\n", n, text.c_str()); }
+
+static void listDevices() {
+  bool any = false;
+  for (uint8_t i = 0; i < MAX_DEVICES; i++) {
+    const Device& d = cfg.dev[i];
+    if (d.url.isEmpty()) continue;
+    any = true;
+    Serial.printf(" %2u  %-16s %-5s %-6s %s\n", i + 1, d.name.c_str(), d.enabled ? "on" : "off",
+                  d.enabled ? statusName(lastStatus[i]) : "", d.url.c_str());
   }
+  if (!any) Serial.println(F("     (no devices yet)"));
 }
 
-static void doDev(const String& args) {
-  if (args.isEmpty()) { listDevices(); return; }
-  String num, rest, what, val;
-  split(args, num, rest);
-  long n;
-  if (!parseInt(num, 1, MAX_DEVICES, n)) { Serial.printf("  device number 1 to %u\n", MAX_DEVICES); return; }
-  Device& d = cfg.dev[n - 1];
-  split(rest, what, val);
-  val.trim();
-  if (what == "url") {
-    if (!val.startsWith("http://") && !val.startsWith("https://")) { Serial.println(F("  the URL must start with http:// or https://")); return; }
-    bool fresh = d.url.isEmpty();
-    d.url = val;
-    if (fresh) { d.enabled = true; if (d.name.isEmpty()) d.name = "Device " + String(n); }
-  } else if (what == "name") {
-    if (d.url.isEmpty()) { Serial.println(F("  set its url first")); return; }
-    val.replace("|", "");
-    if (val.isEmpty()) { Serial.println(F("  give a name")); return; }
-    d.name = val.substring(0, 24);
-  } else if (what == "on" || what == "off") {
-    if (d.url.isEmpty()) { Serial.println(F("  set its url first")); return; }
-    d.enabled = what == "on";
-  } else if (what == "clear") {
-    d = Device();
-  } else {
-    Serial.println(F("  dev <n> url|name|on|off|clear"));
-    return;
-  }
-  save();
-  listDevices();
-}
-
-static void doCheck() {
+static void checkAll() {
+  Serial.println(F("  Checking..."));
   bool any = false;
   for (uint8_t i = 0; i < MAX_DEVICES; i++) {
     const Device& d = cfg.dev[i];
@@ -197,50 +91,387 @@ static void doCheck() {
     Status s = checkDevice(d, detail);
     Serial.printf("  %2u %-16s %-6s %s%s\n", i + 1, d.name.c_str(), statusName(s), detail.c_str(), d.enabled ? "" : "  (not monitored)");
   }
-  if (!any) Serial.println(F("  (no devices)"));
+  if (!any) Serial.println(F("  No devices saved."));
 }
 
-static void doScan() {
-  Serial.println(F("  scanning..."));
-  int n = WiFi.scanNetworks();
-  for (int i = 0; i < n; i++) Serial.printf("  %4d dBm  %s%s\n", WiFi.RSSI(i), WiFi.SSID(i).c_str(), WiFi.encryptionType(i) == ENC_TYPE_NONE ? "  (open)" : "");
-  if (n <= 0) Serial.println(F("  none found"));
-  WiFi.scanDelete();
+static void printStatus() {
+  Serial.printf("  Firmware   %s\n", FW_VERSION);
+  Serial.printf("  Mode       %s\n", consoleInPortal ? "setup hotspot open" : "monitoring");
+  Serial.printf("  Wi-Fi      %s\n", wifiLine().c_str());
+  if (WiFi.status() == WL_CONNECTED) Serial.printf("  Signal     %d dBm\n", WiFi.RSSI());
+  Serial.printf("  Time       %s\n", localTimeText().c_str());
+  Serial.printf("  Overall    %s\n", statusName(overallStatus));
+  Serial.printf("  Update     %s\n", updateLastResult().c_str());
+  Serial.println(F("  Devices:"));
+  listDevices();
 }
 
-static void run(String cmd) {
-  cmd.trim();
-  if (cmd.isEmpty()) return;
-  String word, rest;
-  split(cmd, word, rest);
-  if (word == "help" || word == "?") help();
-  else if (word == "status") status();
-  else if (word == "show") show();
-  else if (word == "set") doSet(rest);
-  else if (word == "dev") { rest.trim(); doDev(rest); }
-  else if (word == "tz") { for (uint8_t i = 0; i < TZ_COUNT; i++) Serial.printf("  %u  %s\n", i + 1, TZ_OPTIONS[i].label); }
-  else if (word == "scan") doScan();
-  else if (word == "check") doCheck();
-  else if (word == "update") Serial.println("  " + updateNow());
-  else if (word == "setup") {
-    if (consoleInPortal) Serial.println(F("  the setup hotspot is already open"));
-    else portalRun();
+// ---------------------------------------------------------------- drawing each menu
+static void draw() {
+  Serial.println();
+  switch (menu) {
+    case M_MAIN:
+      Serial.println(RULE);
+      Serial.printf(" SkopGO HealthMon %s - %s - %s\n", FW_VERSION, consoleInPortal ? "setup hotspot open" : "monitoring",
+                    overallStatus == ST_UNKNOWN ? "no result yet" : statusName(overallStatus));
+      Serial.printf(" Wi-Fi: %s\n", wifiLine().c_str());
+      Serial.println(RULE);
+      item(1, "Status");
+      item(2, "Wi-Fi (router)");
+      item(3, "Setup hotspot");
+      item(4, "Monitored devices");
+      item(5, "Display");
+      item(6, "Updates");
+      item(7, "Check devices now");
+      item(8, String("Live check log: ") + onOff(consoleLog));
+      item(9, consoleInPortal ? "Setup hotspot is open" : "Open the setup hotspot now");
+      item(10, "Restart");
+      item(11, "Factory reset");
+      Serial.print(F("Choose: "));
+      break;
+
+    case M_WIFI:
+      Serial.println(F(" Wi-Fi (router)"));
+      Serial.printf("   Network   %s\n   Password  %s\n   Now       %s\n", cfg.wifiSsid.length() ? cfg.wifiSsid.c_str() : "(none)",
+                    secret(cfg.wifiPass), wifiLine().c_str());
+      item(1, "Pick a network from a scan");
+      item(2, "Type the network name");
+      item(3, "Change the password");
+      item(0, "Back");
+      Serial.print(F("Choose: "));
+      break;
+
+    case M_WIFI_PICK:
+      Serial.println(F(" Scanning..."));
+      {
+        int n = WiFi.scanNetworks();
+        scanCount = 0;
+        for (int i = 0; i < n && scanCount < MAX_SCAN; i++) {
+          String s = WiFi.SSID(i);
+          bool dup = s.isEmpty();
+          for (uint8_t j = 0; j < scanCount && !dup; j++) dup = scanned[j] == s;
+          if (dup) continue;
+          scanned[scanCount++] = s;
+          Serial.printf(" %2u  %-24s %4d dBm%s\n", scanCount, s.c_str(), WiFi.RSSI(i), WiFi.encryptionType(i) == ENC_TYPE_NONE ? "  open" : "");
+        }
+        WiFi.scanDelete();
+      }
+      if (!scanCount) Serial.println(F("     (none found)"));
+      item(0, "Back");
+      Serial.print(F("Choose a network: "));
+      break;
+
+    case A_SSID:
+      Serial.print(F("Network name (Enter = back): "));
+      break;
+
+    case A_PASS:
+      if (passIsNew) Serial.printf("Password for %s (Enter = open network): ", cfg.wifiSsid.c_str());
+      else Serial.print(F("New password (Enter = keep it): "));
+      break;
+
+    case M_AP:
+      Serial.println(F(" Setup hotspot (used the next time setup opens)"));
+      Serial.printf("   Name      %s\n   Password  %s\n", cfg.apSsid.c_str(), secret(cfg.apPass));
+      item(1, "Change the name");
+      item(2, "Change the password");
+      item(0, "Back");
+      Serial.print(F("Choose: "));
+      break;
+
+    case A_AP_NAME:
+      Serial.printf("Hotspot name (Enter = keep \"%s\"): ", cfg.apSsid.c_str());
+      break;
+
+    case A_AP_PASS:
+      Serial.print(F("Hotspot password, 8 or more characters (Enter = keep it): "));
+      break;
+
+    case M_DEVS:
+      Serial.println(F(" Monitored devices        on/off  last   URL"));
+      listDevices();
+      Serial.println(F("  a  Add a device"));
+      item(0, "Back");
+      Serial.print(F("Choose a device to edit, or a: "));
+      break;
+
+    case M_DEV: {
+      const Device& d = cfg.dev[devIdx];
+      Serial.printf(" Device %d: %s\n   URL        %s\n   Monitored  %s\n   Last       %s %s\n", devIdx + 1, d.name.c_str(), d.url.c_str(),
+                    onOff(d.enabled), statusName(lastStatus[devIdx]), lastDetail[devIdx].c_str());
+      item(1, "Rename");
+      item(2, "Change the URL");
+      item(3, String("Monitored: ") + onOff(d.enabled) + " (switch)");
+      item(4, "Check it now");
+      item(5, "Remove");
+      item(0, "Back");
+      Serial.print(F("Choose: "));
+      break;
+    }
+
+    case A_DEV_URL:
+      if (adding) Serial.print(F("URL, http://... or https://... (Enter = cancel): "));
+      else Serial.printf("New URL (Enter = keep %s): ", cfg.dev[devIdx].url.c_str());
+      break;
+
+    case A_DEV_NAME:
+      if (adding) Serial.printf("Name (Enter = \"Device %d\"): ", devIdx + 1);
+      else Serial.printf("New name (Enter = keep \"%s\"): ", cfg.dev[devIdx].name.c_str());
+      break;
+
+    case M_DISPLAY:
+      Serial.println(F(" Display"));
+      item(1, "Brightness: " + String(cfg.brightness) + " (0 to 15)");
+      item(2, "Check every: " + String(cfg.checkEverySec) + " s");
+      item(0, "Back");
+      Serial.print(F("Choose: "));
+      break;
+
+    case A_BRIGHT:
+      Serial.print(F("Brightness 0 to 15: "));
+      break;
+
+    case A_EVERY:
+      Serial.print(F("Seconds between checks, 5 to 3600: "));
+      break;
+
+    case M_UPD: {
+      char hour[8];
+      snprintf(hour, sizeof(hour), "%02u:00", cfg.updateHour);
+      Serial.println(F(" Updates"));
+      Serial.printf("   Firmware   %s\n   Time now   %s\n   Last       %s\n", FW_VERSION, localTimeText().c_str(), updateLastResult().c_str());
+      item(1, String("Automatic daily update: ") + onOff(cfg.autoUpdate) + " (switch)");
+      item(2, String("Update hour: ") + hour);
+      item(3, "Time zone: " + tzLabel());
+      item(4, "Update now");
+      item(0, "Back");
+      Serial.print(F("Choose: "));
+      break;
+    }
+
+    case A_HOUR:
+      Serial.print(F("Hour of the daily update, 0 to 23: "));
+      break;
+
+    case A_TZ:
+      for (uint8_t i = 0; i < TZ_COUNT; i++) item(i + 1, TZ_OPTIONS[i].label);
+      item(0, "Back");
+      Serial.print(F("Choose a time zone: "));
+      break;
+
+    case A_FACTORY:
+      Serial.print(F("Erase every setting and restart? Type YES to confirm: "));
+      break;
   }
-  else if (word == "restart") { Serial.println(F("  restarting")); delay(100); ESP.restart(); }
-  else if (word == "factory") {
-    rest.trim();
-    if (rest != "confirm") { Serial.println(F("  type 'factory confirm' to erase all settings")); return; }
-    LittleFS.remove("/settings.txt");
-    Serial.println(F("  settings erased, restarting"));
-    delay(100);
-    ESP.restart();
-  }
-  else Serial.println(F("  unknown command; type help"));
 }
+
+static void go(Menu m) { menu = m; draw(); }
+static void bad() { Serial.println(F("  Not an option.")); draw(); }
+
+// ---------------------------------------------------------------- handling a typed line
+static void handle(String in) {
+  String t = in;
+  t.trim();
+  long n = -1;
+  bool num = parseInt(t, 0, 99, n);
+
+  switch (menu) {
+    case M_MAIN:
+      if (t.isEmpty()) { draw(); return; }
+      if (!num) { bad(); return; }
+      switch (n) {
+        case 1: printStatus(); draw(); return;
+        case 2: go(M_WIFI); return;
+        case 3: go(M_AP); return;
+        case 4: go(M_DEVS); return;
+        case 5: go(M_DISPLAY); return;
+        case 6: go(M_UPD); return;
+        case 7: checkAll(); draw(); return;
+        case 8: consoleLog = !consoleLog; Serial.printf("  Live check log %s.\n", onOff(consoleLog)); draw(); return;
+        case 9:
+          if (consoleInPortal) { Serial.println(F("  It's already open: join it and go to http://192.168.4.1")); draw(); }
+          else { Serial.println(F("  Opening the setup hotspot...")); consoleWantsPortal = true; }
+          return;
+        case 10: Serial.println(F("  Restarting...")); delay(100); ESP.restart(); return;
+        case 11: go(A_FACTORY); return;
+      }
+      bad(); return;
+
+    case M_WIFI:
+      if (t.isEmpty()) { draw(); return; }
+      if (num && n == 0) { go(M_MAIN); return; }
+      if (num && n == 1) { go(M_WIFI_PICK); return; }
+      if (num && n == 2) { go(A_SSID); return; }
+      if (num && n == 3) { passIsNew = false; go(A_PASS); return; }
+      bad(); return;
+
+    case M_WIFI_PICK:
+      if (num && n == 0) { go(M_WIFI); return; }
+      if (num && n >= 1 && n <= scanCount) { cfg.wifiSsid = scanned[n - 1]; passIsNew = true; go(A_PASS); return; }
+      bad(); return;
+
+    case A_SSID:
+      if (t.isEmpty()) { go(M_WIFI); return; }
+      cfg.wifiSsid = t.substring(0, 32);
+      passIsNew = true;
+      go(A_PASS);
+      return;
+
+    case A_PASS:
+      if (in.isEmpty() && !passIsNew) { Serial.println(F("  Password kept.")); go(M_WIFI); return; }
+      if (in.length() > 64) { Serial.println(F("  At most 64 characters.")); draw(); return; }
+      cfg.wifiPass = in;                          // as typed, spaces included
+      save();
+      rejoin();
+      go(M_WIFI);
+      return;
+
+    case M_AP:
+      if (t.isEmpty()) { draw(); return; }
+      if (num && n == 0) { go(M_MAIN); return; }
+      if (num && n == 1) { go(A_AP_NAME); return; }
+      if (num && n == 2) { go(A_AP_PASS); return; }
+      bad(); return;
+
+    case A_AP_NAME:
+      if (t.length()) {
+        if (t.length() > 32) { Serial.println(F("  At most 32 characters.")); draw(); return; }
+        cfg.apSsid = t; save();
+      }
+      go(M_AP);
+      return;
+
+    case A_AP_PASS:
+      if (in.length()) {
+        if (in.length() < 8 || in.length() > 63) { Serial.println(F("  8 to 63 characters.")); draw(); return; }
+        cfg.apPass = in; save();
+      }
+      go(M_AP);
+      return;
+
+    case M_DEVS:
+      if (t.isEmpty()) { draw(); return; }
+      if (num && n == 0) { go(M_MAIN); return; }
+      if (t == "a" || t == "A") {
+        devIdx = -1;
+        for (uint8_t i = 0; i < MAX_DEVICES && devIdx < 0; i++) if (cfg.dev[i].url.isEmpty()) devIdx = i;
+        if (devIdx < 0) { Serial.printf("  All %u places are in use. Remove one first.\n", MAX_DEVICES); draw(); return; }
+        adding = true;
+        go(A_DEV_URL);
+        return;
+      }
+      if (num && n >= 1 && n <= MAX_DEVICES && cfg.dev[n - 1].url.length()) { devIdx = n - 1; go(M_DEV); return; }
+      bad(); return;
+
+    case M_DEV:
+      if (t.isEmpty()) { draw(); return; }
+      if (num && n == 0) { go(M_DEVS); return; }
+      if (num && n == 1) { adding = false; go(A_DEV_NAME); return; }
+      if (num && n == 2) { adding = false; go(A_DEV_URL); return; }
+      if (num && n == 3) { cfg.dev[devIdx].enabled = !cfg.dev[devIdx].enabled; save(); draw(); return; }
+      if (num && n == 4) {
+        String detail;
+        Status s = checkDevice(cfg.dev[devIdx], detail);
+        Serial.printf("  %s: %s\n", statusName(s), detail.c_str());
+        draw();
+        return;
+      }
+      if (num && n == 5) {
+        Serial.printf("  Removed %s.\n", cfg.dev[devIdx].name.c_str());
+        cfg.dev[devIdx] = Device();
+        lastStatus[devIdx] = ST_UNKNOWN;
+        lastDetail[devIdx] = "";
+        save();
+        go(M_DEVS);
+        return;
+      }
+      bad(); return;
+
+    case A_DEV_URL:
+      if (t.isEmpty()) { go(adding ? M_DEVS : M_DEV); return; }
+      if (!t.startsWith("http://") && !t.startsWith("https://")) { Serial.println(F("  It must start with http:// or https://")); draw(); return; }
+      cfg.dev[devIdx].url = t;
+      if (adding) { go(A_DEV_NAME); return; }
+      save();
+      go(M_DEV);
+      return;
+
+    case A_DEV_NAME:
+      t.replace("|", "");
+      if (adding) {
+        cfg.dev[devIdx].name = t.length() ? t.substring(0, 24) : "Device " + String(devIdx + 1);
+        cfg.dev[devIdx].enabled = true;
+        adding = false;
+        save();
+        Serial.printf("  Added %s, monitored.\n", cfg.dev[devIdx].name.c_str());
+        go(M_DEVS);
+        return;
+      }
+      if (t.length()) { cfg.dev[devIdx].name = t.substring(0, 24); save(); }
+      go(M_DEV);
+      return;
+
+    case M_DISPLAY:
+      if (t.isEmpty()) { draw(); return; }
+      if (num && n == 0) { go(M_MAIN); return; }
+      if (num && n == 1) { go(A_BRIGHT); return; }
+      if (num && n == 2) { go(A_EVERY); return; }
+      bad(); return;
+
+    case A_BRIGHT:
+      if (t.isEmpty()) { go(M_DISPLAY); return; }
+      if (!parseInt(t, 0, 15, n)) { Serial.println(F("  0 to 15.")); draw(); return; }
+      cfg.brightness = n; displaySetBrightness(cfg.brightness); save();
+      go(M_DISPLAY);
+      return;
+
+    case A_EVERY:
+      if (t.isEmpty()) { go(M_DISPLAY); return; }
+      if (!parseInt(t, 5, 3600, n)) { Serial.println(F("  5 to 3600.")); draw(); return; }
+      cfg.checkEverySec = n; save();
+      go(M_DISPLAY);
+      return;
+
+    case M_UPD:
+      if (t.isEmpty()) { draw(); return; }
+      if (num && n == 0) { go(M_MAIN); return; }
+      if (num && n == 1) { cfg.autoUpdate = !cfg.autoUpdate; save(); draw(); return; }
+      if (num && n == 2) { go(A_HOUR); return; }
+      if (num && n == 3) { go(A_TZ); return; }
+      if (num && n == 4) { Serial.println(F("  Checking GitHub...")); Serial.println("  " + updateNow()); draw(); return; }
+      bad(); return;
+
+    case A_HOUR:
+      if (t.isEmpty()) { go(M_UPD); return; }
+      if (!parseInt(t, 0, 23, n)) { Serial.println(F("  0 to 23.")); draw(); return; }
+      cfg.updateHour = n; save();
+      go(M_UPD);
+      return;
+
+    case A_TZ:
+      if (num && n == 0) { go(M_UPD); return; }
+      if (num && n >= 1 && n <= TZ_COUNT) { cfg.tz = TZ_OPTIONS[n - 1].posix; timeSetup(); save(); go(M_UPD); return; }
+      bad(); return;
+
+    case A_FACTORY:
+      if (t == "YES") {
+        LittleFS.remove("/settings.txt");
+        Serial.println(F("  Settings erased. Restarting..."));
+        delay(100);
+        ESP.restart();
+      }
+      Serial.println(F("  Nothing erased."));
+      go(M_MAIN);
+      return;
+  }
+}
+
+static bool masked() { return menu == A_PASS || menu == A_AP_PASS; }
 
 void consoleBegin() {
-  Serial.println(F("Serial console ready. Type help."));
-  prompt();
+  menu = M_MAIN;
+  line = "";
+  draw();
 }
 
 void consolePoll() {
@@ -250,17 +481,16 @@ void consolePoll() {
       if (c == '\n' && lastWasCR) { lastWasCR = false; continue; }   // CR LF counts once
       lastWasCR = c == '\r';
       Serial.println();
-      String cmd = line;
+      String in = line;
       line = "";
-      run(cmd);
-      prompt();
+      handle(in);
     } else if (c == 8 || c == 127) {                                 // backspace
       lastWasCR = false;
       if (line.length()) { line.remove(line.length() - 1); Serial.print(F("\b \b")); }
     } else if (c >= 32 && c < 127 && line.length() < 200) {
       lastWasCR = false;
       line += c;
-      Serial.print(c);                                               // echo
+      Serial.print(masked() ? '*' : c);                              // echo
     }
   }
 }

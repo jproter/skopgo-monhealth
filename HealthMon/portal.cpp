@@ -251,6 +251,7 @@ void portalRun() {
   server.begin();
   lastHit = millis();
   Serial.printf("setup: hotspot \"%s\", open http://192.168.4.1\n", cfg.apSsid.c_str());
+  consoleBegin();
 
   while (true) {
     dns.processNextRequest();

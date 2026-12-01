@@ -59,28 +59,46 @@ Settings live in the board's flash (LittleFS) and survive updates.
 
 ## Serial console
 
-The USB serial port (115200 baud) always takes commands: while monitoring, in the setup portal, and during start-up. Everything on the setup page can be done here too. Changes are saved straight away. Type `help` for the list.
+The USB serial port (115200 baud) always runs a numbered menu: while monitoring, in the setup hotspot and during start-up. Everything on the setup page is in it, and changes are saved straight away. Type a number and press Enter. Enter on its own redraws the menu, and 0 goes back.
 
 ```bash
 arduino-cli monitor -p /dev/cu.usbserial-0001 -c baudrate=115200
 ```
 
-| Command | What it does |
+```
+----------------------------------------------
+ SkopGO HealthMon 1.2.0 - monitoring - OK
+ Wi-Fi: connected to RTRW (10.2.1.40)
+----------------------------------------------
+  1  Status
+  2  Wi-Fi (router)
+  3  Setup hotspot
+  4  Monitored devices
+  5  Display
+  6  Updates
+  7  Check devices now
+  8  Live check log: off
+  9  Open the setup hotspot now
+ 10  Restart
+ 11  Factory reset
+Choose:
+```
+
+| Menu | What's in it |
 |---|---|
-| `status` | Firmware, mode, Wi-Fi, time, overall result and each device's last result |
-| `show` | All settings (passwords show only as set or none) |
-| `set wifi <name>` / `set pass <password>` | Router to join and its password (`set pass` alone = open network); rejoins at once |
-| `set ap <name>` / `set appass <password>` | Setup hotspot name and password (8+ characters) |
-| `set bright <0-15>` / `set every <5-3600>` | Brightness, seconds between checks |
-| `set auto on\|off` / `set hour <0-23>` / `set tz <n\|POSIX>` | Automatic update, its hour, time zone (`tz` lists them) |
-| `dev` | List the devices |
-| `dev <n> url <url>` / `dev <n> name <name>` / `dev <n> on\|off` / `dev <n> clear` | Edit device 1–10 |
-| `scan` | Nearby Wi-Fi networks |
-| `check` | Ask every saved device now |
-| `update` | Install the latest release if it's newer |
-| `setup` | Open the setup hotspot now |
-| `restart` | Restart |
-| `factory confirm` | Erase all settings and restart |
+| 1 Status | Firmware, mode, Wi-Fi and signal, time, overall result, last update check, each device's last result |
+| 2 Wi-Fi (router) | Pick a network from a scan or type its name, then its password; change the password |
+| 3 Setup hotspot | Its name and password |
+| 4 Monitored devices | List with on/off and last result; `a` adds one; a number opens it to rename, change the URL, switch monitoring, check it, or remove it |
+| 5 Display | Brightness (0–15), seconds between checks |
+| 6 Updates | Automatic daily update on/off, its hour, the time zone, update now |
+| 7 Check devices now | Asks every saved device and prints each answer |
+| 8 Live check log | Prints each device's answer at every check (off by default, so the menu stays readable) |
+| 9 Open the setup hotspot now | Same as pressing Flash at power-up |
+| 10 Restart | |
+| 11 Factory reset | Erases every setting after you type `YES` |
+
+Passwords show as `*` while you type them.
 
 ## Updates
 
@@ -121,7 +139,7 @@ At power-up only the top-right LED lights. If a different corner lights, or the 
 
 ## Serial log
 
-At 115200 baud it logs each check, for example `check: JOTA2 -> ALARM (HTTP 503 ALARM)`, and each update check.
+Switch on menu 8, *Live check log*, to see each check, for example `[check] JOTA2 -> ALARM (HTTP 503 ALARM)`.
 
 ## Files
 

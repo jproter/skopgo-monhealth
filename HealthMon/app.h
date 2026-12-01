@@ -62,6 +62,8 @@ void portalRun();                      // never returns
 void consoleBegin();
 void consolePoll();                    // call often, in every loop that waits
 extern bool consoleInPortal;           // set by portalRun
+extern bool consoleLog;                // print every check as it happens
+extern bool consoleWantsPortal;        // the menu asked to open the setup hotspot
 
 // ---------------------------------------------------------------- last results (HealthMon.ino)
 extern Status overallStatus;

@@ -6,7 +6,7 @@
 //
 // The top-right LED lights while a check runs and for 0.3 s after it.
 // Press Flash in the first 3 s after power-up (while the top-right LED is lit) to open the setup portal.
-// The serial console (115200 baud) is always listening: type help.
+// The serial console (115200 baud) is always listening: a numbered menu (Enter redraws it).
 // Wiring and setup: README.md.
 
 #include <ESP8266WiFi.h>
@@ -57,7 +57,7 @@ static void runCheck() {
     Status s = checkDevice(d, detail);
     lastStatus[i] = s;
     lastDetail[i] = detail;
-    Serial.printf("check: %s -> %s (%s)\n", d.name.c_str(), statusName(s), detail.c_str());
+    if (consoleLog) Serial.printf("\n[check] %s -> %s (%s)\n", d.name.c_str(), statusName(s), detail.c_str());
     if (s == ST_DOWN) worst = ST_DOWN;
     else if (s == ST_ALARM && worst != ST_DOWN) worst = ST_ALARM;
     else if (s == ST_OK && worst == ST_UNKNOWN) worst = ST_OK;
@@ -83,7 +83,6 @@ void setup() {
   displayInit(cfg.brightness);
   displayShow(CORNER);                            // the setup window (and the orientation check)
   pinMode(PIN_FLASH, INPUT_PULLUP);
-  consoleBegin();
 
   bool wantSetup = !saved || cfg.wifiSsid.isEmpty();
   uint32_t t0 = millis();
@@ -103,9 +102,11 @@ void setup() {
   t0 = millis();
   while (WiFi.status() != WL_CONNECTED && millis() - t0 < 15000) { consolePoll(); delay(50); }
   Serial.printf("Wi-Fi: %s\n", WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString().c_str() : "not connected yet");
+  consoleBegin();
 }
 
 void loop() {
+  if (consoleWantsPortal) portalRun();            // never returns
   if (!checkedOnce || millis() - lastCheckAt >= cfg.checkEverySec * 1000UL) runCheck();
   updateLoop();
   consolePoll();
