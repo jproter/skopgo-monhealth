@@ -16,6 +16,7 @@ class QuietTls : public BearSSL::WiFiClientSecure {
   // HTTPClient::begin() works on a copy made by clone(): without this, the copy is a plain WiFiClientSecure and none
   // of the below runs.
   std::unique_ptr<WiFiClient> clone() const override { return std::unique_ptr<WiFiClient>(new QuietTls(*this)); }
+  ~QuietTls() override { tlsNoteError(getLastSSLError()); }   // e.g. "record too large": monitor.cpp asks again
   int connect(IPAddress ip, uint16_t port) override {
     tlsQuiet(true);
     int r = BearSSL::WiFiClientSecure::connect(ip, port);

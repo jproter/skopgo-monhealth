@@ -211,6 +211,9 @@ void setup() {
 
   WiFi.persistent(false);
   WiFi.mode(WIFI_STA);
+  // 802.11g, not n: the ESP8266's Wi-Fi driver crashed now and then (Exception 29 in ieee80211_setup_ratetable, while
+  // reading a router's beacons) when it set up 802.11n rates. A status light's few small requests don't need n speed.
+  WiFi.setPhyMode(WIFI_PHY_MODE_11G);
   WiFi.hostname("skopgo-healthmon");
   WiFi.setAutoReconnect(true);
   WiFi.begin(cfg.wifiSsid.c_str(), cfg.wifiPass.c_str());

@@ -114,6 +114,7 @@ void     tlsQuiet(bool on);            // nests: the display timer and the tap s
 void     tlsStackInit();               // first thing at start-up: BearSSL's stack, enlarged and kept (monitor.cpp)
 uint32_t tlsStackSize();
 void     tlsNoteStack(uint32_t used);  // BearSSL stack used by a connection (0 = measure it)
+void     tlsNoteError(int bearsslError);   // the error a connection ended with (0 = none: ignored)
 uint32_t tlsStackPeak();               // the most since start-up, of tlsStackSize()
 void     displayQuiet(bool on);        // stop (or restart) the display timer; the module keeps its image
 void     tapQuiet(bool on);            // stop (or restart) listening to the tap sensor

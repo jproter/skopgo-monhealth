@@ -24,7 +24,7 @@ The smiley, the bell and the exclamation mark above are only the defaults. On th
 
 - **Blink types:** three speeds, each with its own ON and OFF time (0.1 to 10 s). Defaults: type 1 = 2.0 s / 0.5 s, type 2 = 0.5 s / 0.5 s, type 3 = 0.2 s / 0.8 s.
 - **All good, Alarm, Error:** an 8×8 matrix like the display, where clicking an LED switches it (or drag across several). Tick **Blink** and pick a blink type, and a second matrix appears: the display then alternates between the ON and OFF images. **Try on display** shows the image on the box for 8 s before you save; **Default** brings the original back.
-- The images are drawn as you see them on the box, with the image rotation already applied. Two LEDs (dashed) also light by themselves: the top-right one during checks, the bottom-right one while errors are silenced.
+- The images are edited as built (0°), whatever the image rotation: the rotation only turns them on the display. Two LEDs (dashed) also light by themselves: the top-right one during checks, the bottom-right one while errors are silenced.
 - **Top-right LED while checking** (in the first card, next to *Check every*): off, lit, or blinking with one of the three types.
 
 The display's own timer does the blinking, so it keeps its beat while the board waits on a slow device. The serial menu (5 → 7, 8, 9) sets the blink types and the check LED, and puts the images back to the defaults.
@@ -222,7 +222,11 @@ An HTTPS check needs about 30 KB of the ESP8266's memory at once, and BearSSL (t
 
 - swaps BearSSL's stack for a 7680-byte one at start-up, taken once and kept;
 - pauses the display timer and the tap sensor, and lets the serial port finish, while a connection is set up;
+- starts each HTTPS connection with a 4 KB receive buffer instead of 16 KB (health answers come in small TLS records). A server that sends a bigger record is asked again with the full buffer, and that device keeps it until the next restart (the live check log says so);
+- ends each check with a reset rather than a close, and clears connections left in TIME_WAIT, so they don't scatter small blocks through the memory;
 - keeps its fixed texts in flash rather than in memory.
+
+Wi-Fi runs in 802.11g, not n: the ESP8266's Wi-Fi driver crashed now and then (Exception 29 in `ieee80211_setup_ratetable`) while reading a router's beacons and setting up 802.11n rates.
 
 Serial menu 1 prints the stack peak and the free memory; with the live check log on (menu 8), every check line ends with them.
 

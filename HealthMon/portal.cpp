@@ -914,6 +914,7 @@ void portalRun(PortalReason why) {
 
   WiFi.persistent(false);
   WiFi.mode(WIFI_AP_STA);
+  WiFi.setPhyMode(WIFI_PHY_MODE_11G);                       // as in monitoring (HealthMon.ino): no 802.11n driver crash
   WiFi.softAPConfig(IPAddress(192, 168, 4, 1), IPAddress(192, 168, 4, 1), IPAddress(255, 255, 255, 0));
   WiFi.softAP(cfg.apSsid.c_str(), cfg.apPass.length() >= 8 ? cfg.apPass.c_str() : nullptr);
   WiFi.setOutputPower(8.5);                                 // the hotspot is for a phone nearby: less radio, fewer display upsets

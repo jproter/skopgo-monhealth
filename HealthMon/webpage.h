@@ -306,7 +306,7 @@ dialog::backdrop{background:rgba(10,15,30,.5)}
     <div class="actions"><button class="btn primary" id="bDisp">Save display</button></div>
    </div>
    <div class="card">
-    <div class="head"><div><h2>Status images</h2><p class="muted small">What the display shows for each result. Click an LED to switch it, or drag across several. With <b>Blink</b> on, the display alternates between the ON and OFF images, at the speed of the chosen blink type. The images are drawn as you see them, with the image rotation above. Dashed LEDs also light by themselves: top-right while a check runs, bottom-right while errors are silenced.</p></div></div>
+    <div class="head"><div><h2>Status images</h2><p class="muted small">What the display shows for each result. Click an LED to switch it, or drag across several. With <b>Blink</b> on, the display alternates between the ON and OFF images, at the speed of the chosen blink type. The images are edited as built (0°); the image rotation above turns them only on the display. Dashed LEDs also light by themselves: top-right while a check runs, bottom-right while errors are silenced.</p></div></div>
     <span class="lbl">Blink types</span>
     <div class="btypes" id="bTypes"></div>
     <div id="indList" style="margin-top:16px"></div>
@@ -451,7 +451,7 @@ async function updating(title,text,seq0){over(title,text,0,1);const t0=Date.now(
  location.reload()}
 
 let VERS=null;
-function versList(){const l=$('#uList'),rs=VERS.releases,cur0=S.fw,newer=rs.filter(r=>vc(r.tag,cur0)>0),older=rs.filter(r=>vc(r.tag,cur0)<0),inst=rs.find(r=>!vc(r.tag,cur0))||{tag:'v'+cur0,date:'',bin:false,pre:false,local:true};
+function versList(){const l=$('#uList'),rs=VERS.releases,cur0=VERS.current||S.fw,newer=rs.filter(r=>vc(r.tag,cur0)>0),older=rs.filter(r=>vc(r.tag,cur0)<0),inst=rs.find(r=>!vc(r.tag,cur0))||{tag:'v'+cur0,date:'',bin:false,pre:false,local:true};
  $('#uSum').innerHTML=newer.length?'<b>'+newer.length+(newer.length==1?' newer version: ':' newer versions: ')+newer.map(r=>H(r.tag)).join(', ')+'</b>. Pick one to install.':(inst.local&&rs.length&&vc(cur0,rs[0].tag)>0?'<b>Installed '+H(cur0)+' is newer than the latest release ('+H(rs[0].tag)+')</b>: it was installed by USB or from a file. To go back, pick an older one.':'<b>You have the latest version ('+H(cur0)+').</b> To go back, pick an older one.');
  const row=r=>{const c=vc(r.tag,cur0),off=!c||!r.bin,pill=!c?'<span class="pill ok">Installed</span>':c>0?'<span class="pill ok">Newer</span>':'<span class="pill">Older</span>';
   return`<label class="item ver${off?' off':''}"><input type="radio" name="ver" value="${H(r.tag)}"${off?' disabled':''}><div class="m"><div class="t">${H(r.tag)} ${pill}${r.pre?' <span class="pill alarm">Pre-release</span>':''}</div><div class="s">${r.date?H(r.date)+' · ':''}${r.local?'Not a published release':`<a href="https://github.com/${S.updates.repo}/releases/tag/${encodeURIComponent(r.tag)}" target="_blank" rel="noopener">Release notes</a>${r.bin?'':' · no HealthMon.bin'}`}</div></div></label>`};
@@ -577,8 +577,8 @@ let IND=[],PAINT=null;
 const fromHex=h=>[...Array(8)].map((_,r)=>parseInt(h.substr(r*2,2),16)||0);
 const toHex=a=>a.map(b=>(b&255).toString(16).padStart(2,'0')).join('');
 const indCopy=d=>({blink:d.blink,type:d.type,on:fromHex(d.on),off:fromHex(d.off)});
-// The frame pixel shown at (r, c) once the image is rotated, as the board does it.
-function src(r,c){const q={'0':0,'90':1,'180':2,'-90':3}[String(S.display.rotation)]||0;return q==1?[7-c,r]:q==2?[7-r,7-c]:q==3?[c,7-r]:[r,c]}
+// The editor shows each image as built (0°): the image rotation only turns it on the display.
+function src(r,c){return[r,c]}
 function mx(k,half){let h='';for(let r=0;r<8;r++)for(let c=0;c<8;c++){const[sr,sc]=src(r,c),lit=IND[k][half][sr]>>(7-sc)&1,
   t=sr==0&&sc==7?'Also lights while a check runs':sr==7&&sc==7?'Also lights while errors are silenced':'';
   h+=`<i data-h="${half}" data-r="${sr}" data-c="${sc}" class="${lit?'on':''}${t?' rs':''}"${t?` title="${t}"`:''}></i>`}

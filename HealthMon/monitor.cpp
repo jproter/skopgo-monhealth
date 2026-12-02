@@ -12,6 +12,12 @@
 #include "app.h"
 #include "quiettls.h"
 
+extern "C" {
+struct tcp_pcb;
+extern struct tcp_pcb* tcp_tw_pcbs;              // lwIP's connections in TIME_WAIT
+void tcp_kill_timewait(void);
+}
+
 static const uint16_t TIMEOUT_MS     = 4000;    // text and JSON checks
 static const uint16_t WEB_TIMEOUT_MS = 10000;   // web pages
 static const int      MAX_BODY       = 4096;    // longest JSON answer read
@@ -53,9 +59,14 @@ static uint32_t tlsStackUsed() {
   return (tlsStackWords - n) * 4;
 }
 
+// The last BearSSL error a connection ended with (QuietTls records it); 0 = none.
+static int lastTlsError = 0;
+void tlsNoteError(int e) { if (e) lastTlsError = e; }
+
 void tlsQuiet(bool on) {
   if (on) {
     if (quietDepth++ == 0) {
+      while (tcp_tw_pcbs) tcp_kill_timewait();   // closed connections still holding memory: let them go now
       Serial.flush();                            // the serial port's interrupt, too, stays away from the handshake
       displayQuiet(true);
       tapQuiet(true);
@@ -131,42 +142,70 @@ static String uptimeText(const String& secs) {
   return String(s / 86400) + " days";
 }
 
+// HTTPS memory: BearSSL's receive buffer must hold the biggest TLS record the server sends, 16 KB at most, and that
+// buffer was the bulk of the 22 KB a connection needed (the board has about 28 KB free). Health answers come in small
+// records, so a connection starts with a 4 KB buffer; a server that sends a bigger record ("record too large") is
+// asked again with the full one, and that device keeps the full one until the next restart.
+static const int SMALL_TLS_RECV = 4096;
+static bool fullTls[MAX_DEVICES];
+
+// One GET. Returns the HTTP code (<= 0: no answer); body is read up to limit bytes.
+static int fetch(const Device& d, bool https, bool full, uint16_t timeout, int limit, String& body, uint32_t& ms) {
+  std::unique_ptr<WiFiClient> client;
+  if (https) {
+    QuietTls* tls = new QuietTls();              // certificate not checked: a status light needs reachability
+    if (!full) tls->setBufferSizes(SMALL_TLS_RECV, 512);
+    client.reset(tls);
+  } else {
+    client.reset(new WiFiClient());
+  }
+  client->setTimeout(timeout);
+  HTTPClient http;
+  http.setTimeout(timeout);
+  http.setReuse(false);
+  http.setUserAgent("skopgo-healthmon/" FW_VERSION);
+  if (!http.begin(*client, d.url)) return HTTPC_ERROR_CONNECTION_FAILED;
+  uint32_t t0 = millis();
+  int code = http.GET();
+  ms = millis() - t0;
+  if (code > 0) {
+    int size = http.getSize();
+    if (limit && size <= limit && (size >= 0 || d.kind == CK_JSON)) body = http.getString();   // -1: chunked
+  }
+  endHttp(http);
+  return code;
+}
+
 Status checkDevice(const Device& d, String& detail) {
   if (WiFi.status() != WL_CONNECTED) {
     detail = "Wi-Fi not connected";
     return ST_DOWN;
   }
-  uint16_t timeout = d.kind == CK_WEB ? WEB_TIMEOUT_MS : TIMEOUT_MS;
-
-  std::unique_ptr<WiFiClient> client;
-  if (d.url.startsWith("https://")) {
-    client.reset(new QuietTls());                // certificate not checked: a status light needs reachability
-  } else {
-    client.reset(new WiFiClient());
-  }
-  client->setTimeout(timeout);
-
-  HTTPClient http;
-  http.setTimeout(timeout);
-  http.setReuse(false);
-  http.setUserAgent("skopgo-healthmon/" FW_VERSION);
-  if (!http.begin(*client, d.url)) {
+  if (!d.url.startsWith("http://") && !d.url.startsWith("https://")) {
     detail = "bad URL";
     return ST_DOWN;
   }
-  uint32_t t0 = millis();
-  int code = http.GET();
-  uint32_t ms = millis() - t0;
+  uint16_t timeout = d.kind == CK_WEB ? WEB_TIMEOUT_MS : TIMEOUT_MS;
+  bool https = d.url.startsWith("https://");
+  int idx = &d - cfg.dev;                        // which configured device (the serial menu may pass another)
+  bool* full = (idx >= 0 && idx < MAX_DEVICES) ? &fullTls[idx] : nullptr;
+  int limit = d.kind == CK_JSON ? MAX_BODY : d.kind == CK_TEXT ? 64 : 0;
+
+  String body;
+  uint32_t ms = 0;
+  lastTlsError = 0;
+  bool big = !https || (full && *full);
+  int code = fetch(d, https, big, timeout, limit, body, ms);
+  if (https && !big && (code <= 0 || body.isEmpty()) && lastTlsError == BR_ERR_TOO_LARGE) {
+    if (full) *full = true;
+    if (consoleLog) Serial.printf_P(PSTR("\n[check] %s sends big TLS records: using the full buffer\n"), d.name.c_str());
+    body = "";
+    code = fetch(d, https, true, timeout, limit, body, ms);
+  }
   if (code <= 0) {
     detail = HTTPClient::errorToString(code);
-    endHttp(http);
     return ST_DOWN;
   }
-  String body;
-  int size = http.getSize();
-  int limit = d.kind == CK_JSON ? MAX_BODY : d.kind == CK_TEXT ? 64 : 0;
-  if (limit && size <= limit && (size >= 0 || d.kind == CK_JSON)) body = http.getString();   // -1: chunked
-  endHttp(http);
   body.trim();
   String http_ = String("HTTP ") + code;
 
