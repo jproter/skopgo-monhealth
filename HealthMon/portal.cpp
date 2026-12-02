@@ -150,6 +150,10 @@ static void handleInfo() {
   j += cfg.wiring;
   j += F(",\"ap\":");
   j += js(cfg.apSsid);
+  j += F(",\"taps\":");
+  j += jb(cfg.tapOn);
+  j += F(",\"quietMin\":");
+  j += cfg.quietMin;
   j += '}';
   sendJson(200, j);
 }
@@ -239,6 +243,8 @@ static String stateJson() {
     j += js(d.enabled ? statusName(lastStatus[i]) : "off");
     j += F(",\"detail\":");
     j += js(d.enabled ? lastDetail[i] : String());
+    j += F(",\"quiet\":");
+    j += jb(d.enabled && silenceHides(i, lastStatus[i]));
     j += '}';
   }
   j += F("],\"kinds\":[");
@@ -250,6 +256,32 @@ static String stateJson() {
   j += cfg.brightness;
   j += F(",\"rotation\":");
   j += cfg.rotation;
+  j += F("},\"taps\":{\"on\":");
+  j += jb(cfg.tapOn);
+  j += F(",\"pins\":");
+  j += js(tapPinsText());
+  j += F(",\"last\":");
+  j += tapLastCount();
+  j += F(",\"ago\":");
+  j += tapLastAgoSec();
+  j += F(",\"strength\":");
+  j += cfg.tapMin;
+  j += F(",\"min\":");
+  j += cfg.quietMin;
+  j += F(",\"worse\":");
+  j += jb(cfg.quietWorse);
+  j += F(",\"recover\":");
+  j += jb(cfg.quietRecover);
+  j += F(",\"keep\":");
+  j += jb(cfg.quietKeep);
+  j += F("},\"quiet\":{\"on\":");
+  j += jb(silenceActive());
+  j += F(",\"hiding\":");
+  j += silenceHidingCount();
+  j += F(",\"left\":");
+  j += silenceLeftSec();
+  j += F(",\"until\":");
+  j += js(silenceUntilText());
   j += F("},\"updates\":{\"auto\":");
   j += jb(cfg.autoUpdate);
   j += F(",\"hour\":");
@@ -425,6 +457,7 @@ static void handleDevices() {
     lastStatus[i] = ST_UNKNOWN;
     lastDetail[i] = "";
   }
+  silenceEnd();                                   // the list changed: what was silenced may not be there any more
   if (!settingsSave()) { fail(500, F("Could not write the settings file.")); return; }
   if (!hotspot) requestCheck();
   ok(F("Devices saved."));
@@ -450,6 +483,66 @@ static void handleUpdates() {
   timeSetup();
   if (!settingsSave()) { fail(500, F("Could not write the settings file.")); return; }
   ok(F("Update settings saved."));
+}
+
+static void handleTaps() {
+  if (!guard()) return;
+  cfg.tapOn = server.arg("on") == "1";
+  cfg.tapMin = constrain(server.arg("strength").toInt(), 1, 500);
+  cfg.quietMin = constrain(server.arg("min").toInt(), 1, 1440);
+  cfg.quietWorse = server.arg("worse") == "1";
+  cfg.quietRecover = server.arg("recover") == "1";
+  cfg.quietKeep = server.arg("keep") == "1";
+  if (!settingsSave()) { fail(500, F("Could not write the settings file.")); return; }
+  tapApply();
+  silenceSaveSetting();
+  ok(F("Tap settings saved."));
+}
+
+static void handleSilence() {
+  if (!guard()) return;
+  if (server.arg("action") == "end") { silenceEnd(); ok(F("Silence ended: every error shows again.")); return; }
+  uint8_t n = silenceStart();
+  if (!n) { fail(400, F("Nothing is failing right now.")); return; }
+  String until = silenceUntilText();
+  ok(String(n) + (n == 1 ? " device" : " devices") + " silenced " + (until.length() ? "until " + until : "for " + String(cfg.quietMin) + " min") + ".");
+}
+
+// The last knocks, for the live view on the page (polled about once a second while it's open).
+static void handleTapsLive() {
+  if (!guard()) return;
+  TapBurst b[8];
+  uint8_t n = tapRecent(b, 8);
+  uint32_t now = millis();
+  String j = F("{\"ok\":true,\"on\":");
+  j += jb(cfg.tapOn);
+  j += F(",\"strength\":");
+  j += cfg.tapMin;
+  j += F(",\"last\":");
+  j += tapLastCount();
+  j += F(",\"ago\":");
+  j += tapLastAgoSec();
+  j += F(",\"knocks\":[");
+  for (uint8_t i = 0; i < n; i++) {
+    if (i) j += ',';
+    j += F("{\"e\":");
+    j += b[i].edges;
+    j += F(",\"ms\":");
+    j += b[i].ms;
+    j += F(",\"v\":");
+    j += b[i].verdict;
+    j += F(",\"ago\":");
+    j += (now - b[i].at) / 1000;
+    j += '}';
+  }
+  j += F("]}");
+  sendJson(200, j);
+}
+
+static void handleShowErrors() {
+  if (!guard()) return;
+  showErrors();
+  ok();
 }
 
 static void handleWiring() {
@@ -575,6 +668,10 @@ void webBegin(bool setupHotspot) {
     server.on("/api/display", HTTP_POST, handleDisplay);
     server.on("/api/updates", HTTP_POST, handleUpdates);
     server.on("/api/wiring", HTTP_POST, handleWiring);
+    server.on("/api/taps", HTTP_POST, handleTaps);
+    server.on("/api/silence", HTTP_POST, handleSilence);
+    server.on("/api/show-errors", HTTP_POST, handleShowErrors);
+    server.on("/api/taps-live", HTTP_GET, handleTapsLive);
     server.on("/api/check", HTTP_POST, handleCheck);
     server.on("/api/show-ip", HTTP_POST, handleShowIp);
     server.on("/api/display-test", HTTP_POST, handleDisplayTest);
@@ -620,6 +717,7 @@ void portalRun(PortalReason why) {
   WiFi.mode(WIFI_AP_STA);
   WiFi.softAPConfig(IPAddress(192, 168, 4, 1), IPAddress(192, 168, 4, 1), IPAddress(255, 255, 255, 0));
   WiFi.softAP(cfg.apSsid.c_str(), cfg.apPass.length() >= 8 ? cfg.apPass.c_str() : nullptr);
+  WiFi.setOutputPower(8.5);                                 // the hotspot is for a phone nearby: less radio, fewer display upsets
   staBegin();
   timeSetup();
 

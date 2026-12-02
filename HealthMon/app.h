@@ -45,6 +45,12 @@ struct Settings {
   String   tz;                          // POSIX TZ string
   uint8_t  wiring = WIRING_SOLDERED;
   String   webSalt, webHash;            // the settings page's password; no hash = none yet (the first sign-in sets one)
+  bool     tapOn = true;                // a tap sensor is fitted (taps.cpp)
+  uint16_t tapMin = 1;                  // a knock counts as a tap from this many changes on DO (its strength), 1-500
+  uint16_t quietMin = 60;               // 3 taps silence the devices failing now for this many minutes (1-1440)
+  bool     quietWorse = true;           // a silenced device that gets worse (alarm -> down) shows again
+  bool     quietRecover = true;         // a silenced device that recovers, then fails again, shows again
+  bool     quietKeep = true;            // the silence survives a restart (needs the internet time)
 };
 
 extern Settings cfg;
@@ -71,7 +77,8 @@ void displayShow(const uint8_t frame[8]);          // row 0 = top, bit 7 = left 
 void displayGlyph(char c);                         // one digit in the middle, with the top-right LED lit
 void displayAll(bool on);                          // every LED on or off
 void displayTest();                                // light the matrix in four steps (about 8 s), then restore it
-void displayScroll(const String& text);            // scroll digits and dots once, right to left
+void displayFreeze(bool on);                       // stop (or resume) sending anything to the module (diagnostic)
+void displayScroll(const String& text);            // scroll text once, right to left (accents dropped)
 bool displayScrolling();                           // true (and draws the next frame) while a scroll runs
 
 extern const uint8_t SMILEY[8], EXCLAMATION[8], BELL[8], BELL_RAYS[8], WIFI_ICON[8], ARROW_DOWN[8], CORNER[8];
@@ -81,6 +88,7 @@ Status checkDevice(const Device& d, String& detail);
 const char* statusName(Status s);
 void runCheck();                       // ask every monitored device now and show the result
 void requestCheck();                   // run a check at the next turn of the main loop
+void refreshOverall();                 // work out overallStatus again from the last results and the silence
 
 // ---------------------------------------------------------------- updates (updater.cpp)
 void   timeSetup();                    // NTP + time zone, for the scheduled update
@@ -106,8 +114,31 @@ void    rstAskErase(bool on);          // while on, a RST press confirms the fac
 bool    rstEraseConfirmed();           // this start is that confirming press
 bool    flashDown();                   // the Flash button is held now (wired NodeMCU only)
 void    buttonBegin();                 // from now on, short Flash presses show the IP address (wired NodeMCU only)
-void    buttonPoll();                  // call often
+void    buttonPoll();                  // call often (also runs the tap sensor and the silence clock)
 void    showIp();                      // scroll the board's address once
+
+// ---------------------------------------------------------------- taps and silence (taps.cpp)
+void    tapApply();                    // after settingsLoad, and when cfg.tapOn changes: power the sensor and listen
+void    tapPoll();                     // call often: acts on a finished run of taps, ends the silence when it's over
+String  tapPinsText();                 // where the sensor goes for the wiring in use
+uint8_t tapLastCount();                // the last run of taps (0 = none since start-up)
+enum TapVerdict : uint8_t { TAP_COUNTED, TAP_WEAK, TAP_SOON };
+struct TapBurst { uint16_t edges; uint16_t ms; uint8_t verdict; uint32_t at; };   // one knock: changes on DO, length, millis() at its end
+uint8_t tapRecent(TapBurst out[], uint8_t max);   // the last knocks, newest first (up to 8)
+extern bool tapLog;                    // print every knock on the serial port
+uint32_t tapLastAgoSec();
+String  errorsText();                  // "2 errs   1- Name   2- Name   end"
+void    showErrors();                  // scroll that once
+uint8_t silenceStart();                // silence the devices failing now; returns how many (0 = none, nothing changes)
+void    silenceEnd();                  // every silenced device shows again
+void    silenceLoad();                 // at start-up: a silence kept from before the restart (cfg.quietKeep)
+void    silenceSaveSetting();          // cfg.quietKeep changed: write or remove the kept silence
+void    silenceAfterCheck(uint8_t i, Status s);   // apply the rules to device i's new result
+bool    silenceHides(uint8_t i, Status s);        // device i failing with s is silenced (shown as fine)
+bool    silenceActive();
+uint8_t silenceHidingCount();          // devices failing right now but silenced
+String  silenceUntilText();            // "15:30", or "" when no silence or the time isn't known
+uint32_t silenceLeftSec();             // 0 = no silence
 
 // ---------------------------------------------------------------- serial console (console.cpp)
 void consoleBegin();

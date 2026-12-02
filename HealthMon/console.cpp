@@ -16,6 +16,7 @@ enum Menu : uint8_t {
   M_DISPLAY, A_BRIGHT, A_EVERY, A_ROT, A_WIRING,
   M_UPD, A_HOUR, A_TZ,
   A_FACTORY, A_WEBPASS,
+  M_TAPS, A_QUIET_MIN, A_TAP_MIN,
 };
 
 static Menu menu = M_MAIN;
@@ -94,6 +95,18 @@ static void checkAll() {
   if (!any) Serial.println(F("  No devices saved."));
 }
 
+static String silenceLine() {
+  if (!silenceActive()) return "off";
+  String until = silenceUntilText();
+  return String(silenceHidingCount()) + " hidden, " + (until.length() ? "until " + until : String((silenceLeftSec() + 59) / 60) + " min left");
+}
+
+static String lastTapLine() {
+  if (!cfg.tapOn) return "sensor off";
+  if (!tapLastCount()) return "none since start-up";
+  return String(tapLastCount()) + (tapLastCount() == 1 ? " tap, " : " taps, ") + tapLastAgoSec() + " s ago";
+}
+
 static void printStatus() {
   Serial.printf("  Firmware   %s\n", FW_VERSION);
   Serial.printf("  Mode       %s\n", consoleInPortal ? "setup hotspot open" : "monitoring");
@@ -103,6 +116,8 @@ static void printStatus() {
   if (WiFi.status() == WL_CONNECTED) Serial.printf("  Signal     %d dBm\n", WiFi.RSSI());
   Serial.printf("  Time       %s\n", localTimeText().c_str());
   Serial.printf("  Overall    %s\n", statusName(overallStatus));
+  Serial.printf("  Silence    %s\n", silenceLine().c_str());
+  Serial.printf("  Last tap   %s\n", lastTapLine().c_str());
   Serial.printf("  Update     %s\n", updateLastResult().c_str());
   Serial.println(F("  Devices:"));
   listDevices();
@@ -131,7 +146,34 @@ static void draw() {
       item(11, "Factory reset");
       item(12, String("Settings page password: ") + (cfg.webHash.length() ? "set (remove it)" : "not set yet"));
       item(13, "Display test");
+      item(14, "Taps and silence");
       Serial.print(F("Choose: "));
+      break;
+
+    case M_TAPS:
+      Serial.println(F(" Taps and silence"));
+      Serial.printf("   Sensor     %s\n   Last tap   %s\n   Silence    %s\n", tapPinsText().c_str(), lastTapLine().c_str(),
+                    silenceLine().c_str());
+      Serial.println(F("   1 tap = error list, 2 taps = IP address, 3 taps = silence the current errors"));
+      item(1, String("Tap sensor: ") + onOff(cfg.tapOn) + " (switch)");
+      item(2, "Silence for: " + String(cfg.quietMin) + " min");
+      item(3, String("A silenced device that gets worse (alarm to down) shows again: ") + onOff(cfg.quietWorse) + " (switch)");
+      item(4, String("A silenced device that recovers, then fails again, shows again: ") + onOff(cfg.quietRecover) + " (switch)");
+      item(5, String("Keep the silence after a restart: ") + onOff(cfg.quietKeep) + " (switch)");
+      item(6, silenceActive() ? "End the silence now" : "Silence the current errors now");
+      item(7, "Show the error list on the display");
+      item(8, "Minimum strength: " + String(cfg.tapMin) + " change" + (cfg.tapMin == 1 ? "" : "s") + " (1 = every knock counts)");
+      item(9, String("Live knock log: ") + onOff(tapLog) + " (switch; prints each knock's strength)");
+      item(0, "Back");
+      Serial.print(F("Choose: "));
+      break;
+
+    case A_QUIET_MIN:
+      Serial.print(F("Minutes of silence, 1 to 1440: "));
+      break;
+
+    case A_TAP_MIN:
+      Serial.print(F("Minimum strength, 1 to 500 changes (switch on the live knock log to see each knock's): "));
       break;
 
     case M_WIFI:
@@ -244,6 +286,7 @@ static void draw() {
       item(3, "Image rotation: " + String(cfg.rotation) + " degrees");
       item(4, String("Wiring: ") + wiringName(cfg.wiring));
       item(5, "Display test");
+      item(6, "Glitch hunt: normal, sending stopped, radio off (about 1 min, then restarts)");
       item(0, "Back");
       Serial.print(F("Choose: "));
       break;
@@ -306,6 +349,46 @@ static void draw() {
   }
 }
 
+// Three 15 s phases, each announced by that many full blinks, to tell where display glitches come from: 1 normal,
+// 2 nothing sent to the module (so only the module itself can change what it shows), 3 radio off. Then a restart,
+// which turns the radio back on.
+static void blinks(uint8_t n) {
+  displayAll(false);
+  delay(800);
+  for (uint8_t i = 0; i < n; i++) { displayAll(true); delay(250); displayAll(false); delay(350); }
+  delay(500);
+}
+
+static void hold(const uint8_t* frame, uint32_t ms) {
+  displayShow(frame);
+  uint32_t t0 = millis();
+  while (millis() - t0 < ms) { webPoll(); delay(10); }
+}
+
+static void glitchHunt() {
+  const uint8_t* img = consoleInPortal ? WIFI_ICON : SMILEY;
+  Serial.println(F("  Phase 1 (1 blink): normal, 15 s"));
+  blinks(1);
+  hold(img, 15000);
+  Serial.println(F("  Phase 2 (2 blinks): nothing sent to the module, 15 s"));
+  blinks(2);
+  displayShow(img);
+  delay(20);                                    // let the image go out once
+  displayFreeze(true);
+  hold(img, 15000);
+  displayFreeze(false);
+  Serial.println(F("  Phase 3 (3 blinks): radio off, 15 s"));
+  blinks(3);
+  WiFi.mode(WIFI_OFF);
+  WiFi.forceSleepBegin();
+  displayShow(img);
+  uint32_t t0 = millis();
+  while (millis() - t0 < 15000) delay(10);
+  Serial.println(F("  Done. Restarting to turn the radio back on..."));
+  delay(100);
+  ESP.restart();
+}
+
 static void go(Menu m) { menu = m; draw(); }
 static void bad() { Serial.println(F("  Not an option.")); draw(); }
 
@@ -356,6 +439,7 @@ static void handle(String in) {
           go(A_WEBPASS);
           return;
         case 13: displayTest(); draw(); return;
+        case 14: go(M_TAPS); return;
       }
       bad(); return;
 
@@ -445,6 +529,7 @@ static void handle(String in) {
       }
       if (num && n == 7) {
         Serial.printf("  Removed %s.\n", cfg.dev[devIdx].name.c_str());
+        silenceEnd();                               // the list changed
         cfg.dev[devIdx] = Device();
         lastStatus[devIdx] = ST_UNKNOWN;
         lastDetail[devIdx] = "";
@@ -459,6 +544,7 @@ static void handle(String in) {
       if (!t.startsWith("http://") && !t.startsWith("https://")) { Serial.println(F("  It must start with http:// or https://")); draw(); return; }
       cfg.dev[devIdx].url = t;
       if (adding) { go(A_DEV_NAME); return; }
+      silenceEnd();                                 // another address: its old silence doesn't apply
       save();
       go(M_DEV);
       return;
@@ -501,6 +587,7 @@ static void handle(String in) {
       if (num && n == 3) { go(A_ROT); return; }
       if (num && n == 4) { go(A_WIRING); return; }
       if (num && n == 5) { displayTest(); draw(); return; }
+      if (num && n == 6) { glitchHunt(); return; }
       bad(); return;
 
     case A_ROT: {
@@ -559,6 +646,39 @@ static void handle(String in) {
       if (num && n == 0) { go(M_UPD); return; }
       if (num && n >= 1 && n <= TZ_COUNT) { cfg.tz = TZ_OPTIONS[n - 1].posix; timeSetup(); save(); go(M_UPD); return; }
       bad(); return;
+
+    case M_TAPS:
+      if (t.isEmpty()) { draw(); return; }
+      if (num && n == 0) { go(M_MAIN); return; }
+      if (num && n == 1) { cfg.tapOn = !cfg.tapOn; save(); tapApply(); draw(); return; }
+      if (num && n == 2) { go(A_QUIET_MIN); return; }
+      if (num && n == 3) { cfg.quietWorse = !cfg.quietWorse; save(); draw(); return; }
+      if (num && n == 4) { cfg.quietRecover = !cfg.quietRecover; save(); draw(); return; }
+      if (num && n == 5) { cfg.quietKeep = !cfg.quietKeep; save(); silenceSaveSetting(); draw(); return; }
+      if (num && n == 6) {
+        if (silenceActive()) silenceEnd();
+        else if (!silenceStart()) Serial.println(F("  Nothing is failing right now."));
+        draw();
+        return;
+      }
+      if (num && n == 7) { showErrors(); draw(); return; }
+      if (num && n == 8) { go(A_TAP_MIN); return; }
+      if (num && n == 9) { tapLog = !tapLog; Serial.printf("  Live knock log %s.\n", onOff(tapLog)); draw(); return; }
+      bad(); return;
+
+    case A_TAP_MIN:
+      if (t.isEmpty()) { go(M_TAPS); return; }
+      if (!parseInt(t, 1, 500, n)) { Serial.println(F("  1 to 500.")); draw(); return; }
+      cfg.tapMin = n; save(); tapApply();
+      go(M_TAPS);
+      return;
+
+    case A_QUIET_MIN:
+      if (t.isEmpty()) { go(M_TAPS); return; }
+      if (!parseInt(t, 1, 1440, n)) { Serial.println(F("  1 to 1440.")); draw(); return; }
+      cfg.quietMin = n; save();
+      go(M_TAPS);
+      return;
 
     case A_FACTORY:
       if (t == "YES") factoryReset();

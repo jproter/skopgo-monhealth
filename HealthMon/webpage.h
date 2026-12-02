@@ -85,6 +85,12 @@ nav a{flex:none;margin:0;padding:8px 12px;font-size:14px}
 .stat .k{font-size:12.5px;color:var(--muted);font-weight:600}.stat .v{font-size:16px;font-weight:650;margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media(max-width:900px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .list{border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.knocks{display:grid;gap:7px;border:1px solid var(--line);border-radius:12px;padding:12px 14px}
+.kn{display:grid;grid-template-columns:minmax(0,1fr) 210px;gap:12px;align-items:center;font-size:12.5px;color:var(--muted)}
+.kb{position:relative;height:10px;border-radius:5px;background:var(--soft)}
+.kb i{position:absolute;left:0;top:0;bottom:0;border-radius:5px;background:var(--idle)}.kb i.ok{background:var(--ok)}
+.kb b{position:absolute;top:-4px;bottom:-4px;width:2px;margin-left:-1px;background:var(--accent)}
+@media(max-width:700px){.kn{grid-template-columns:1fr}}
 .item{display:flex;align-items:center;gap:14px;padding:13px 16px;border-top:1px solid var(--line)}
 .item:first-child{border-top:0}
 .item .m{flex:1;min-width:0}.item .t{font-weight:650}
@@ -183,6 +189,12 @@ dialog::backdrop{background:rgba(10,15,30,.5)}
    <div class="guide" id="guideA"></div>
   </div>
  </div>
+ <div class="abox" id="tapBox" hidden>
+  <div class="card">
+   <div class="head"><div><h2>Tapping the box</h2><p class="muted small">Tap the case with a finger, about 3 or 4 taps a second. The display answers once you stop.</p></div></div>
+   <div class="guide" id="tapA"></div>
+  </div>
+ </div>
 </div>
 
 <div id="app" class="layout" hidden>
@@ -205,7 +217,7 @@ dialog::backdrop{background:rgba(10,15,30,.5)}
   <section id="p-status">
    <div class="ph"><h1>Status</h1><p class="muted">What the display is showing, and each device's last answer.</p></div>
    <div class="card hero" id="hero"><div class="ic"><svg class="i"><use href="#i-wait"/></svg></div><div><h2 id="hTitle">Loading…</h2><p class="muted meta" id="hMeta"></p></div>
-    <div class="acts"><button class="btn" id="bIp">Show IP on display</button><button class="btn primary" id="bCheck">Check now</button></div></div>
+    <div class="acts"><button class="btn" id="bIp">Show IP on display</button><button class="btn" id="bErrs">Show errors on display</button><button class="btn" id="bQuiet" hidden></button><button class="btn primary" id="bCheck">Check now</button></div></div>
    <div class="stats">
     <div class="stat"><div class="k">Wi-Fi</div><div class="v" id="stWifi">—</div></div>
     <div class="stat"><div class="k">Address</div><div class="v" id="stIp">—</div></div>
@@ -271,6 +283,20 @@ dialog::backdrop{background:rgba(10,15,30,.5)}
     <div class="head"><div><h2>Display test</h2><p class="muted small">Lights every LED at full brightness for 3 s (the chip's own test), then each row, each column, and every LED at the set brightness. About 8 s. If nothing lights, check the module's power (VCC on 5V, GND on G) and its CLK, CS and DIN pins.</p></div><button class="btn" id="bTest">Run test</button></div>
    </div>
    <div class="card">
+    <div class="head"><div><h2>Tap sensor and silence</h2><p class="muted small" id="tPins"></p></div></div>
+    <div class="grid">
+     <div class="trow"><div><b>Tap sensor fitted</b><p class="muted small" id="tLast"></p></div><label class="switch"><input type="checkbox" id="tOn"><span></span></label></div>
+     <div class="field"><span class="lbl">Knocks, live</span><div class="knocks" id="tKnocks"></div><p class="hint">Each knock the sensor felt, newest first: how many times it switched (its strength) and how long it rang. Green bars count as taps; the blue line is the minimum strength. Tap the box a few times, knock the table it stands on, then set the minimum between the two.</p></div>
+     <div class="field" style="max-width:260px"><label class="lbl" for="tStr">Minimum strength (changes)</label><input type="number" id="tStr" min="1" max="500"><p class="hint">Weaker knocks are ignored. 1 = every knock counts.</p></div>
+     <div class="guide" id="tapB"></div>
+     <div class="field" style="max-width:260px"><label class="lbl" for="tMin">Silence for (minutes)</label><input type="number" id="tMin" min="1" max="1440"><p class="hint">3 taps hide the devices failing at that moment for this long. Another device failing still shows at once.</p></div>
+     <div class="trow"><div><b>Show again when it gets worse</b><p class="muted small">A silenced device in alarm that goes down shows at once.</p></div><label class="switch"><input type="checkbox" id="tWorse"><span></span></label></div>
+     <div class="trow"><div><b>Show again after it recovers</b><p class="muted small">A silenced device that comes back fine is no longer silenced: if it fails again, it shows at once.</p></div><label class="switch"><input type="checkbox" id="tRecover"><span></span></label></div>
+     <div class="trow"><div><b>Keep the silence after a restart</b><p class="muted small">Needs the internet time. Without it, a kept silence ends 10 minutes after the restart.</p></div><label class="switch"><input type="checkbox" id="tKeep"><span></span></label></div>
+    </div>
+    <div class="actions"><button class="btn primary" id="bTaps">Save</button></div>
+   </div>
+   <div class="card">
     <h2>What the display shows</h2>
     <div class="list wrap" style="margin-top:14px">
      <div class="item"><div class="m"><div class="t">Smiley, steady</div></div><div class="d">Every monitored device is fine</div></div>
@@ -279,6 +305,7 @@ dialog::backdrop{background:rgba(10,15,30,.5)}
      <div class="item"><div class="m"><div class="t">Wi-Fi symbol</div></div><div class="d">The setup hotspot is open</div></div>
      <div class="item"><div class="m"><div class="t">Down arrow</div></div><div class="d">Installing an update</div></div>
      <div class="item"><div class="m"><div class="t">Top-right LED</div></div><div class="d">A check is running, or the 3 s start-up window</div></div>
+     <div class="item"><div class="m"><div class="t">Bottom-right LED</div></div><div class="d">Silenced errors are hidden (3 taps)</div></div>
     </div>
    </div>
   </section>
@@ -375,9 +402,21 @@ function guide(){const ap=(S&&S.ap.ssid)||INFO.ap||'HealthMon-…',wired=(S?S.wi
  if(wired)g.push(['Flash','A short press (0.5–2 s) scrolls the IP address. Pressed while the top-right LED is lit at start-up, it opens the setup hotspot.']);
  const h=g.map(([k,t])=>`<div class="gi"><span class="gk">${k}</span><p>${t}</p></div>`).join('');$('#guideA').innerHTML=h;$('#guideB').innerHTML=h}
 
+function tLine(t){$('#tLast').textContent=!t.on?'Off: taps do nothing.':t.last?'Last: '+t.last+(t.last==1?' tap, ':' taps, ')+ago(t.ago)+'.':'No taps since the board started.'}
+let LIVE=null;
+async function live(){try{LIVE=await api('/api/taps-live');tLine(LIVE);knocks()}catch(e){}}
+function knocks(){if(!LIVE)return;const k=LIVE.knocks,th=Math.max(1,+$('#tStr').value||LIVE.strength),max=Math.max(10,th*2,...k.map(x=>x.e));
+ $('#tKnocks').innerHTML=!LIVE.on?'<div class="muted small">The tap sensor is off.</div>':k.length?k.map(x=>`<div class="kn"><div class="kb"><i class="${x.e>=th&&x.v!=2?'ok':''}" style="width:${Math.max(2,x.e/max*100)}%"></i><b style="left:${th/max*100}%"></b></div><span>${x.e} change${x.e==1?'':'s'} · ${x.ms} ms · ${ago(x.ago)}${x.v==2?' · too soon after a tap':''}</span></div>`).join(''):'<div class="muted small">No knocks yet. Tap the box.</div>'}
+
+function tapGuide(min){const h=[['1 tap','Scrolls the devices in alarm or down: <b>2 errs</b>, <b>1- name</b>, <b>2- name</b> … <b>end</b>. Silenced ones say <b>(silenced)</b>.'],
+ ['2 taps','Scrolls the IP address of this page.'],
+ ['3 taps','Silences the devices failing now for '+min+' min: the display shows them as fine and lights its bottom-right LED. Another device failing shows at once. Nothing failing: <b>0 errs</b>.']]
+ .map(([k,t])=>`<div class="gi"><span class="gk">${k}</span><p>${t}</p></div>`).join('');$('#tapA').innerHTML=h;$('#tapB').innerHTML=h}
+
 function auth(which){clearInterval(poll);$('#app').hidden=true;$('#auth').hidden=false;const first=which==='first';
  $('#fLogin').hidden=first;$('#fFirst').hidden=!first;$('#aTitle').textContent=first?'Create a password':'Sign in';
  $('#aSub').textContent='HealthMon · '+(INFO.ap||'');$('#firstNote').hidden=!INFO.firstAccess;guide();
+ $('#tapBox').hidden=!INFO.taps;tapGuide(INFO.quietMin||60);
  setTimeout(()=>(first?$('#sNew'):$('#lPass')).focus(),50)}
 function showApp(){$('#auth').hidden=true;$('#app').hidden=false;go(location.hash.slice(1))}
 
@@ -385,10 +424,12 @@ function go(p){if(!PAGES.includes(p))p='status';cur=p;
  PAGES.forEach(x=>$('#p-'+x).hidden=x!==p);$$('nav a').forEach(a=>a.classList.toggle('on',a.dataset.p===p));
  if(location.hash!=='#'+p)history.replaceState(null,'','#'+p);window.scrollTo(0,0);
  clearInterval(poll);if(p==='status')poll=setInterval(()=>load().catch(()=>{}),5000);
+ if(p==='display'){live();poll=setInterval(live,1000)}
  if(S){common();FILL[p]()}load(true).catch(()=>{})}
 async function load(fill){S=await api('/api/state');common();if(cur==='status')FILL.status();else if(fill)FILL[cur]();}
 
 function common(){$('#bTag').textContent=S.ap.ssid;$('#fFw').textContent='Firmware '+S.fw;
+ tLine(S.taps);
  const hs=S.mode==='hotspot';$('#hsBanner').hidden=!hs;
  if(hs)$('#hsText').textContent=S.reason==='no_wifi'?'The board could not use its Wi-Fi, so monitoring is paused. Once it can join it again and nobody is using this page, it goes back to monitoring by itself.':'Monitoring is paused until you finish. With no page use for 10 minutes it restarts by itself.'}
 
@@ -396,19 +437,23 @@ const FILL={
 status(){const o=S.overall,c={OK:'ok',ALARM:'alarm',DOWN:'down'}[o]||'idle',on=S.devices.filter(d=>d.on).length,hs=S.mode==='hotspot';
  $('#hero').className='card hero '+c;$('#hero .ic').innerHTML=icon({ok:'ok',alarm:'bell',down:'alert',idle:'wait'}[c]);
  $('#hTitle').textContent=hs?'Monitoring paused':!on?'Nothing monitored':{OK:'All devices are fine',ALARM:'A device is in alarm',DOWN:'A device is down'}[o]||'Waiting for the first check';
- $('#hMeta').textContent=hs?'The setup hotspot is open. Check now still asks every device.':S.lastCheck==null?'The first check starts in a moment.':'Checked '+ago(S.lastCheck)+' · every '+S.every+' s';
- $('#bIp').hidden=hs;
+ const q=S.quiet,fails=S.devices.filter(d=>d.on&&(d.status==='ALARM'||d.status==='DOWN')).length;
+ $('#hMeta').textContent=(hs?'The setup hotspot is open. Check now still asks every device.':S.lastCheck==null?'The first check starts in a moment.':'Checked '+ago(S.lastCheck)+' · every '+S.every+' s')
+  +(q.on?' · '+q.hiding+' silenced '+(q.until?'until '+q.until:'for '+Math.ceil(q.left/60)+' min'):'');
+ $('#bIp').hidden=hs;$('#bQuiet').hidden=!q.on&&!fails;$('#bQuiet').textContent=q.on?'End silence':'Silence errors';
  const w=S.wifi;$('#stWifi').textContent=w.connected?w.ssid:w.ssid?'Not connected':'Not set';$('#stIp').textContent=w.ip||(hs?'192.168.4.1':'—');
  $('#stSig').innerHTML=w.rssi!=null?bars(w.rssi)+' '+sig(w.rssi):'—';$('#stSig').title=w.rssi!=null?w.rssi+' dBm':'';$('#stTime').textContent=/^\d/.test(S.time)?S.time.slice(11):'Not known yet';
  $('#devSum').textContent=S.devices.length?on+' of '+S.devices.length+' monitored':'';
  const pill=s=>({OK:['ok','OK'],ALARM:['alarm','Alarm'],DOWN:['down','Down'],off:['','Off']}[s]||['','Waiting']);
- $('#stList').innerHTML=S.devices.length?S.devices.map(d=>{const[k,t]=pill(d.status);return`<div class="item"><div class="m"><div class="t">${H(d.name)}</div><div class="s">${H(d.url)}</div></div><div class="d">${H(d.on?d.detail:'Not monitored')}</div><span class="pill ${k}">${t}</span></div>`}).join(''):'<div class="empty">No devices yet. <a href="#devices">Add one</a>.</div>'},
+ $('#stList').innerHTML=S.devices.length?S.devices.map(d=>{const[k,t]=pill(d.status);return`<div class="item"><div class="m"><div class="t">${H(d.name)}</div><div class="s">${H(d.url)}</div></div><div class="d">${H(d.on?d.detail:'Not monitored')}</div><span class="pill ${k}">${t}${d.quiet?' · silenced':''}</span></div>`}).join(''):'<div class="empty">No devices yet. <a href="#devices">Add one</a>.</div>'},
 devices(){const l=$('#devList');l.innerHTML='';S.devices.forEach(d=>l.appendChild(devRow(d)));devCount()},
 network(){const w=S.wifi;$('#wNow').textContent=w.connected?'Connected to '+w.ssid+' · '+w.ip:w.ssid?'Not connected to '+w.ssid:'No network saved';
  $('#wSsid').value=w.ssid;$('#wPass').value='';$('#wPass').placeholder=w.hasPass?'Leave empty to keep it':'';
  $('#wPassHint').textContent=w.hasPass?'For a different network, type its password (empty = open network).':'Empty = open network.';
  $('#aSsid').value=S.ap.ssid;$('#aPass').value='';$('#nets').hidden=true},
-display(){$('#dBright').value=S.display.bright;$('#dBrightV').textContent=S.display.bright;setSeg(S.display.rotation);$('#dEvery').value=S.every},
+display(){$('#dBright').value=S.display.bright;$('#dBrightV').textContent=S.display.bright;setSeg(S.display.rotation);$('#dEvery').value=S.every;
+ const t=S.taps;$('#tOn').checked=t.on;$('#tStr').value=t.strength;knocks();$('#tMin').value=t.min;$('#tWorse').checked=t.worse;$('#tRecover').checked=t.recover;$('#tKeep').checked=t.keep;
+ $('#tPins').textContent='A vibration switch module (spring sensor, VCC AO DO GND) on 3.3 V: '+t.pins+'. Set its trimmer once, as sensitive as it goes without its DO LED flickering at rest; the minimum strength below does the rest.';tapGuide(t.min)},
 updates(){const u=S.updates;$('#uFw').textContent=S.fw;$('#uLast').textContent='Last check: '+u.last;$('#uAuto').checked=u.auto;
  $('#uHour').innerHTML=[...Array(24)].map((_,h)=>`<option value="${h}"${h==u.hour?' selected':''}>${String(h).padStart(2,'0')}:00</option>`).join('');
  $('#uTz').innerHTML=S.tzs.map(t=>`<option value="${H(t.posix)}"${t.posix===u.tz?' selected':''}>${H(t.label)}</option>`).join('')},
@@ -458,6 +503,11 @@ $('#dBright').oninput=e=>$('#dBrightV').textContent=e.target.value;
 $$('#dRot button').forEach(b=>b.onclick=()=>setSeg(b.dataset.v));
 $('#bDisp').onclick=e=>{const r=$('#dRot .on');busy(e.currentTarget,async()=>{const x=await api('/api/display',{bright:$('#dBright').value,rotation:r?r.dataset.v:0,every:$('#dEvery').value});toast(x.message);await load(true)})};
 
+$('#tStr').oninput=knocks;
+$('#bTaps').onclick=e=>{const m=+$('#tMin').value,st=+$('#tStr').value;if(!(m>=1&&m<=1440))return toast('Silence for 1 to 1440 minutes.',1);if(!(st>=1&&st<=500))return toast('Minimum strength: 1 to 500.',1);
+ busy(e.currentTarget,async()=>{const r=await api('/api/taps',{on:$('#tOn').checked?1:0,strength:st,min:m,worse:$('#tWorse').checked?1:0,recover:$('#tRecover').checked?1:0,keep:$('#tKeep').checked?1:0});toast(r.message);await load(true)})};
+$('#bErrs').onclick=e=>busy(e.currentTarget,async()=>{await api('/api/show-errors',{});toast('Scrolling the error list on the display')});
+$('#bQuiet').onclick=e=>busy(e.currentTarget,async()=>{const r=await api('/api/silence',{action:S.quiet.on?'end':'start'});toast(r.message);await load()}).then(()=>{if(S)FILL.status()});
 $('#bTest').onclick=e=>busy(e.currentTarget,async()=>{const r=await api('/api/display-test',{});toast(r.message);await new Promise(x=>setTimeout(x,8500))});
 $('#bUpd').onclick=e=>busy(e.currentTarget,async()=>{const r=await api('/api/updates',{auto:$('#uAuto').checked?1:0,hour:$('#uHour').value,tz:$('#uTz').value});toast(r.message);await load(true)});
 $('#bUpNow').onclick=e=>busy(e.currentTarget,async()=>{const r=await api('/api/update-now',{});toast(r.message);setTimeout(()=>load(true).catch(()=>{}),15000)});

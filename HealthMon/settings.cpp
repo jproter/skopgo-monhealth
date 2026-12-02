@@ -90,9 +90,24 @@ void settingsDefaults() {
   cfg.apSsid = "HealthMon-" + boardTag();
   cfg.apPass = "healthmon";
   cfg.tz = TZ_OPTIONS[0].posix;
-  cfg.dev[0].enabled = true;
-  cfg.dev[0].name = "JOTA2";
-  cfg.dev[0].url = "http://10.2.1.5:8000/api/monitor";
+  struct { const char* name; const char* url; uint8_t kind; uint16_t slowMs; } const DEFAULT_DEVICES[] = {
+    {"JOTA2",          "http://10.2.1.5:8000/api/monitor",           CK_TEXT, 0},
+    {"SkopKD",         "http://10.2.1.2:8088/health?format=json",    CK_JSON, 0},
+    {"LMM",            "https://lmm.skopgo.com/api/health",          CK_JSON, 0},
+    {"RingCentral gw", "https://backupvai.duckdns.org:5136/health",  CK_WEB,  0},
+    {"launchdoral.com", "https://launchdoral.com",                   CK_WEB,  3000},
+    {"skopgo.com",     "https://skopgo.com",                         CK_WEB,  3000},
+    {"n8n",            "http://10.0.2.153:5678/healthz",             CK_JSON, 0},
+  };
+  uint8_t i = 0;
+  for (const auto& d : DEFAULT_DEVICES) {
+    cfg.dev[i].enabled = true;
+    cfg.dev[i].name = d.name;
+    cfg.dev[i].url = d.url;
+    cfg.dev[i].kind = d.kind;
+    cfg.dev[i].slowMs = d.slowMs;
+    i++;
+  }
 }
 
 bool settingsLoad() {
@@ -121,6 +136,12 @@ bool settingsLoad() {
     else if (k == "wiring")      cfg.wiring = v.toInt() == WIRING_WIRED ? WIRING_WIRED : WIRING_SOLDERED;
     else if (k == "web_salt")    { cfg.webSalt = v; hasWebLines = true; }
     else if (k == "web_hash")    { cfg.webHash = v; hasWebLines = true; }
+    else if (k == "tap_on")      cfg.tapOn = v == "1";
+    else if (k == "tap_min")     cfg.tapMin = constrain(v.toInt(), 1, 500);
+    else if (k == "quiet_min")   cfg.quietMin = constrain(v.toInt(), 1, 1440);
+    else if (k == "quiet_worse") cfg.quietWorse = v == "1";
+    else if (k == "quiet_recover") cfg.quietRecover = v == "1";
+    else if (k == "quiet_keep")  cfg.quietKeep = v == "1";
     else if (k.startsWith("dev")) {
       int i = k.substring(3).toInt();
       int b[4], n = 0;
@@ -166,6 +187,12 @@ bool settingsSave() {
   f.printf("wiring=%u\n", cfg.wiring);
   f.printf("web_salt=%s\n", cfg.webSalt.c_str());
   f.printf("web_hash=%s\n", cfg.webHash.c_str());
+  f.printf("tap_on=%d\n", cfg.tapOn ? 1 : 0);
+  f.printf("tap_min=%u\n", cfg.tapMin);
+  f.printf("quiet_min=%u\n", cfg.quietMin);
+  f.printf("quiet_worse=%d\n", cfg.quietWorse ? 1 : 0);
+  f.printf("quiet_recover=%d\n", cfg.quietRecover ? 1 : 0);
+  f.printf("quiet_keep=%d\n", cfg.quietKeep ? 1 : 0);
   for (uint8_t i = 0; i < MAX_DEVICES; i++) {
     const Device& d = cfg.dev[i];
     if (d.url.isEmpty()) continue;
@@ -178,6 +205,7 @@ bool settingsSave() {
 void factoryReset() {
   Serial.println(F("\nFactory reset: erasing every setting and restarting"));
   LittleFS.remove(FILE_NAME);
+  LittleFS.remove("/silence.txt");
   for (uint8_t i = 0; i < 3; i++) {             // three full blinks: it's done
     displayAll(true);
     delay(250);

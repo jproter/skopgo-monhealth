@@ -12,6 +12,8 @@ An ESP8266 board (Wemos D1 mini, or a NodeMCU) with a MAX7219 8×8 red LED matri
 | Installing an update | Down arrow |
 | Start-up window (3 s) | Top-right LED; a **1** next to it after a RST press |
 | RST pressed once, then on Wi-Fi | The IP address rolls by once |
+| Tapped once / twice / three times | The error list rolls by / the IP address rolls by / the current errors are silenced (see *Tapping the box*) |
+| Errors silenced | The shape as if those devices were fine, and the bottom-right LED lit |
 | Factory reset | Every LED blinks three times |
 
 It checks every 15 s (configurable). The top-right LED lights while each check runs and for 0.3 s after it. None of the shapes use that LED.
@@ -28,7 +30,19 @@ Each monitored device is an HTTP(S) URL with a check type. No answer at all (tim
 
 Times include the ESP8266's own HTTPS handshake, about 1 s, so a site looks slower from the board than from a computer.
 
-Devices are set on each board (settings page or serial menu), not in the firmware. Only JOTA2 is there by default.
+Devices are set on each board (settings page or serial menu). A new board, or one after a factory reset, starts with these:
+
+| Name | URL | Check type |
+|---|---|---|
+| JOTA2 | `http://10.2.1.5:8000/api/monitor` | OK/ALARM text |
+| SkopKD | `http://10.2.1.2:8088/health?format=json` | JSON status |
+| LMM | `https://lmm.skopgo.com/api/health` | JSON status |
+| RingCentral gw | `https://backupvai.duckdns.org:5136/health` | Web page |
+| launchdoral.com | `https://launchdoral.com` | Web page, slow above 3000 ms |
+| skopgo.com | `https://skopgo.com` | Web page, slow above 3000 ms |
+| n8n | `http://10.0.2.153:5678/healthz` | JSON status |
+
+They're in `settingsDefaults()` in `HealthMon/settings.cpp`.
 
 ## Wiring
 
@@ -61,6 +75,8 @@ The MAX7219 reads an input as high only above 0.7 × its supply. At 5 V that's 3
 
 - **A diode in series with VCC (recommended):** a 1N4001 to 1N4007 from the board's 5V to the module's VCC, its band towards the module. It drops about 0.7 V, so the module runs on about 4.3 V (inside its 4.0–5.5 V range) and 3.3 V counts as high. The NodeMCU's VIN already has a diode like it, which is why that board worked on VIN.
 - **VCC on 3V3:** it works and is steady, a bit dimmer, but it's below the MAX7219's 4 V minimum, and every LED at full brightness (the display test's first step) draws more than the D1 mini's 3.3 V regulator likes alongside Wi-Fi.
+
+Without either, straight on 5V, the firmware works around it. CS (LOAD) rests at 0 V and only rises for a moment at the end of each command: resting at a marginal 3.3 V, noise gave it false rising edges, and on each one the module acted on random bits. And every 100 ms it sends the module its whole set-up and all 8 rows again, from a timer that keeps going during slow checks, so a command that was still misread doesn't stay. It's out of the MAX7219's specification, so a diode is still the sure way.
 
 Not a Schottky diode (1N5817, 1N5819): it drops only about 0.3 V, which leaves the signals at the edge again. Nor a 1N4148: with every LED lit the module draws up to about 300 mA, more than it is made for.
 
@@ -107,6 +123,61 @@ Flashing over USB also stops the board for 10 to 20 s and ends with a reset on t
 
 Holding Flash *before* power-up doesn't work: the ESP8266 then starts its own USB bootloader instead of this program. On a soldered D1 mini, D3 drives the display, so there's no Flash button.
 
+## Tapping the box
+
+With a vibration sensor fitted, tapping the case with a finger (about 3 or 4 taps a second) does this once you stop:
+
+| Taps | What happens |
+|---|---|
+| 1 | The devices in alarm or down roll by: `2 errs`, `1- RingCentral gw`, `2- n8n`, `end`. A silenced one says `(silenced)`. With none: `0 errs`, `end`. |
+| 2 | The IP address rolls by (`192.168.4.1` while the hotspot is open). |
+| 3 | The devices failing now are silenced for 60 minutes (configurable). The display shows them as fine, with the bottom-right LED lit, and `2 silenced till 15:30` rolls by. With nothing failing it shows `0 errs`, `end`. |
+| 4 or more | A `?` rolls by: not a command. |
+
+Taps during a rolling text start the new one. Names are shown without accents (`Câmera` → `Camera`).
+
+### Silence rules
+
+A silence covers only the devices failing when you tapped. Any other device failing shows at once. These are on the settings page (**Display → Tap sensor and silence**) and in serial menu 14:
+
+| Setting | Default | |
+|---|---|---|
+| Silence for | 60 min | 1 to 1440 minutes. When it's over, everything still failing shows again. |
+| Show again when it gets worse | on | A silenced device in alarm that goes down shows at once. |
+| Show again after it recovers | on | A silenced device that comes back fine leaves the silence, so if it fails again it shows at once. |
+| Keep the silence after a restart | on | Kept in the flash with its end in internet time. Without the time after the restart, it ends after 10 minutes. |
+
+Tapping 3 times again starts a new silence for what is failing then. The settings page's **Status** also has **Silence errors** / **End silence** and **Show errors on display**. Saving the device list ends the silence.
+
+### The sensor
+
+A vibration switch module: a black spring sensor (SW-18010P) and an LM393 comparator on a small board with four pins, **VCC, AO, DO, GND**. It runs on 3.3 V. The firmware only reads DO. AO isn't used: the spring is a switch, so AO only flips between two levels, and reading it often enough to catch a knock would upset the Wi-Fi. A microphone module (sound sensor) is not suitable: it hears voices and doors.
+
+**Soldered D1 mini:** no wires. The D1 mini's other row ends **D5, D6, D7, D8, 3V3**. Put the module's four pins through **D8, D7, D6 and D5**, VCC in D8 and GND in D5 (3V3 stays empty), and solder them. The firmware powers the module from those pins, D5 at 0 V and D8 at 3.3 V, a few mA. **Before soldering, check that VCC is in D8, not in 3V3.** Glue the module down if it can move: the spring must feel the case, not rattle on its own.
+
+| Module | D1 mini |
+|---|---|
+| VCC | D8 |
+| AO | D7 (not used) |
+| DO | D6 |
+| GND | D5 |
+
+D8 must be low when the chip starts, or it won't run the firmware. It is: until the firmware raises D8, D5 floats, so the module has no ground and can't pull D8 up, and the D1 mini's own pull-down holds it low. A restart by the firmware (an update, **Restart**) doesn't read D8 again; only a power-up or the RST button does, and while RST is held the module's supply drains through that pull-down in about a millisecond.
+
+**Wired (NodeMCU):** VCC to 3V3, GND to G, DO to D1 (D5 to D7 drive the display there).
+
+Settings page **Display → Tap sensor fitted** (on by default) or serial menu 14 → 1 switches it off. Without a module the input rests high, so nothing happens.
+
+### How hard a tap must be
+
+A knock makes the spring ring, and DO switches many times; the harder the knock, the more it switches. The firmware counts those changes for each knock (it ends after 50 ms of stillness): that number is the knock's **strength**. A knock counts as a tap when its strength reaches the **minimum strength** (1 = every knock counts, the default) and it starts at least 150 ms after the last tap.
+
+1. Turn the module's trimmer once, as sensitive as it goes without its DO LED flickering while nothing moves.
+2. Open the settings page, **Display → Tap sensor and silence**. **Knocks, live** shows each knock as it happens: its strength, how long it rang, and whether it counted (green). A blue line marks the minimum strength, and moves as you type a new one.
+3. Tap the box a few times, then knock the table it stands on. Set the minimum strength between the two, and **Save**.
+
+In the serial menu: 14 → 9 switches on the live knock log, `[tap] burst: 14 changes, 38 ms -> tap`, and 14 → 8 sets the minimum strength. A finished run of taps is always printed, `[tap] 2 taps`.
+
 ## Without Wi-Fi
 
 The setup hotspot opens by itself when:
@@ -130,16 +201,16 @@ The page always asks for a password, on the network and on the hotspot.
 - **Change it** on the page under **Access**. Other browsers signed in to the board are signed out.
 - **Forgot it?** Serial menu 12 removes it, and the next sign-in sets a new one. A factory reset erases it too.
 
-The sign-in screen also explains the RST button. After 5 wrong passwords in a row, sign-in pauses for 30 s. Each sign-in lasts until you sign out, or 8 hours without using the page.
+The sign-in screen also explains the RST button and, with a tap sensor fitted, what the taps do. After 5 wrong passwords in a row, sign-in pauses for 30 s. Each sign-in lasts until you sign out, or 8 hours without using the page.
 
 ### Menu
 
 | Page | What's in it |
 |---|---|
-| Status | Overall result, when it last checked, Wi-Fi, address, signal and time, each device's last answer. **Check now** and **Show IP on display**. |
+| Status | Overall result, when it last checked, Wi-Fi, address, signal and time, each device's last answer, the silence. **Check now**, **Show IP on display**, **Show errors on display**, **Silence errors** / **End silence**. |
 | Devices | Up to 10, each with a name, URL, check type, slow limit (web pages) and an on/off switch. Add and remove. |
 | Network | The Wi-Fi to join, picked from a scan or typed in, and the setup hotspot's name and password. |
-| Display | Brightness (0–15), image rotation (0°, 90°, 180° or −90°), seconds between checks, and the display test. |
+| Display | Brightness (0–15), image rotation (0°, 90°, 180° or −90°), seconds between checks, the display test, and the tap sensor and silence rules. |
 | Updates | Automatic daily update, its hour and time zone, **Update now**, and installing a `.bin` file. |
 | Access | Changing the password, signing out. |
 | System | Board details, the wiring, the RST guide, **Restart** and **Factory reset** (type `ERASE` to confirm). |
@@ -160,7 +231,7 @@ Keep `dtr=off` and `rts=off`: the board's reset and programming-mode circuit lis
 
 ```
 ----------------------------------------------
- SkopGO HealthMon 2.0.0 - monitoring - OK
+ SkopGO HealthMon 2.1.0 - monitoring - OK
  Wi-Fi: connected to MyNetwork (192.168.1.50)
 ----------------------------------------------
   1  Status
@@ -176,12 +247,13 @@ Keep `dtr=off` and `rts=off`: the board's reset and programming-mode circuit lis
  11  Factory reset
  12  Settings page password: set (remove it)
  13  Display test
+ 14  Taps and silence
 Choose:
 ```
 
 | Menu | What's in it |
 |---|---|
-| 1 Status | Firmware, mode, wiring, whether the page has a password, Wi-Fi and signal, time, overall result, last update check, each device's last result |
+| 1 Status | Firmware, mode, wiring, whether the page has a password, Wi-Fi and signal, time, overall result, the silence, the last tap, last update check, each device's last result |
 | 2 Wi-Fi (router) | Pick a network from a scan or type its name, then its password; change the password |
 | 3 Setup hotspot | Its name and password |
 | 4 Monitored devices | List with on/off, last result and check type; `a` adds one (URL, name, check type, slow limit); a number opens it to rename, change the URL or check type or slow limit, switch monitoring, check it, or remove it |
@@ -194,6 +266,7 @@ Choose:
 | 11 Factory reset | Erases every setting after you type `YES` |
 | 12 Settings page password | Removes it after you type `YES`; the next sign-in sets a new one |
 | 13 Display test | Same as on the settings page (see *Display test*) |
+| 14 Taps and silence | Tap sensor on/off, silence length, the three silence rules, silence or end the silence now, show the error list, minimum strength, live knock log |
 
 Passwords show as `*` while you type them.
 
@@ -245,7 +318,7 @@ Settings page **Display → Run test**, or serial menu 13. In about 8 s, printin
 
 Then the display goes back to what it showed. If step 1 stays dark, the module gets no power or no data: check VCC on 5V (VIN on a NodeMCU), GND on G, and CLK, CS and DIN on the pins of the wiring in use. If step 1 lights but the rest doesn't, the data reaches the module only unreliably.
 
-The firmware also sends the module its set-up again every 5 s, so a module that missed it at start-up comes back by itself.
+The firmware also sends the module its whole set-up and every row again every 100 ms, from a timer, so a module that missed a command, or misread one, is right again before you can see it.
 
 ## Orientation
 
@@ -263,7 +336,8 @@ Switch on menu 8, *Live check log*, to see each check, for example `[check] JOTA
 |---|---|
 | `HealthMon/HealthMon.ino` | Start-up, the start-up window, joining Wi-Fi, the check loop, what the display shows |
 | `HealthMon/button.cpp` | RST presses and holds, the Flash button, showing the IP address |
-| `HealthMon/display.cpp` | MAX7219 driver, pins for each wiring, orientation, the shapes |
+| `HealthMon/taps.cpp` | The tap sensor, the error list, the silence and its rules |
+| `HealthMon/display.cpp` | MAX7219 driver, pins for each wiring, orientation, the shapes, the font and scrolling text |
 | `HealthMon/monitor.cpp` | Asking one device and judging its answer |
 | `HealthMon/portal.cpp` | The setup hotspot, the web server, sign-in and the page's JSON API |
 | `HealthMon/webpage.h` | The settings page itself (HTML, styles and script) |

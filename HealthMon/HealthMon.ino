@@ -6,6 +6,8 @@
 //   some device doesn't answer             -> exclamation mark, flashing 2 s on / 0.5 s off
 //
 // The top-right LED lights while a check runs and for 0.3 s after it, and during the 3 s start-up window.
+// The bottom-right LED lights while silenced errors are hidden.
+// Tapping the box (taps.cpp): 1 tap = the devices in error, 2 = the IP address, 3 = silence the current errors.
 // RST: once = show the IP address, twice = setup hotspot, held 10-20 s then once more = factory reset (button.cpp).
 // Without Wi-Fi (none saved, can't join it in 20 s, or lost for a minute) the setup hotspot opens by itself.
 // The serial console (115200 baud) is always listening: a numbered menu (Enter redraws it).
@@ -39,7 +41,7 @@ static uint32_t wifiLostAt    = 0;
 static bool wifiReady() { return WiFi.status() == WL_CONNECTED && WiFi.localIP().isSet(); }
 
 static void render() {
-  if (displayScrolling()) return;                         // the IP address is rolling by
+  if (displayScrolling()) return;                         // the IP address or the error list is rolling by
   uint32_t now = millis();
   uint8_t frame[8] = {0};
   const uint8_t* shape = nullptr;
@@ -55,15 +57,32 @@ static void render() {
   if (overallStatus == ST_ALARM && on)
     for (uint8_t r = 0; r < 8; r++) frame[r] |= BELL_RAYS[r];
   if (checking || (int32_t)(checkLedUntil - now) > 0) frame[0] |= 0x01;   // top-right LED
+  if (silenceHidingCount()) frame[7] |= 0x01;                               // bottom-right LED: errors silenced
   displayShow(frame);
 }
 
 void requestCheck() { checkedOnce = false; }
 
+void refreshOverall() {
+  Status worst = ST_UNKNOWN;
+  for (uint8_t i = 0; i < MAX_DEVICES; i++) {
+    const Device& d = cfg.dev[i];
+    if (!d.enabled || d.url.isEmpty()) continue;
+    Status s = lastStatus[i];
+    if (silenceHides(i, s)) s = ST_OK;
+    if (s == ST_DOWN) worst = ST_DOWN;
+    else if (s == ST_ALARM && worst != ST_DOWN) worst = ST_ALARM;
+    else if (s == ST_OK && worst == ST_UNKNOWN) worst = ST_OK;
+  }
+  if (worst != overallStatus) {
+    overallStatus = worst;
+    statusSince = millis();
+  }
+}
+
 void runCheck() {
   checking = true;
   render();
-  Status worst = ST_UNKNOWN;
   for (uint8_t i = 0; i < MAX_DEVICES; i++) {
     const Device& d = cfg.dev[i];
     if (!d.enabled || d.url.isEmpty()) continue;
@@ -72,24 +91,19 @@ void runCheck() {
     lastStatus[i] = s;
     lastDetail[i] = detail;
     if (consoleLog) Serial.printf("\n[check] %s -> %s (%s)\n", d.name.c_str(), statusName(s), detail.c_str());
-    if (s == ST_DOWN) worst = ST_DOWN;
-    else if (s == ST_ALARM && worst != ST_DOWN) worst = ST_ALARM;
-    else if (s == ST_OK && worst == ST_UNKNOWN) worst = ST_OK;
+    silenceAfterCheck(i, s);
     render();                                     // keep the flash going between devices
     consolePoll();
     buttonPoll();
     webPoll();
-    while (displayScrolling()) { consolePoll(); webPoll(); delay(5); }   // let a started IP scroll finish smoothly
+    while (displayScrolling()) { consolePoll(); buttonPoll(); webPoll(); delay(5); }   // let a started scroll finish smoothly
   }
   checking = false;
   uint32_t now = millis();
   lastCheckAt = now;
   checkedOnce = true;
   checkLedUntil = now + CHECK_LED_MS;
-  if (worst != overallStatus) {
-    overallStatus = worst;
-    statusSince = now;
-  }
+  refreshOverall();
 }
 
 static const uint8_t ERASE_X[8] = {
@@ -140,6 +154,7 @@ void setup() {
   bool saved = settingsLoad();
   displayInit(cfg.brightness, cfg.wiring);
   displaySetRotation(cfg.rotation);
+  silenceLoad();
   if (rstEraseConfirmed()) factoryReset();         // RST pressed while the X flashed: never returns
   Serial.printf("Wiring: %s\n", wiringName(cfg.wiring));
   if (presses) Serial.printf("RST pressed %u time%s\n", presses, presses == 1 ? "" : "s");
@@ -157,6 +172,7 @@ void setup() {
   rstWindowOver();
   displayShow(CORNER);
   buttonBegin();                                  // short Flash presses from now on show the IP address
+  tapApply();                                     // and taps on the box work
   if (wantSetup) portalRun(asked ? PORTAL_ASKED : PORTAL_NO_WIFI);   // never returns
 
   WiFi.persistent(false);
@@ -183,7 +199,7 @@ void loop() {
   watchWifi();
   afterRstPress();
   buttonPoll();
-  if (displayScrolling()) {                       // no checks while the IP address rolls by
+  if (displayScrolling()) {                       // no checks while text rolls by
     consolePoll();
     webPoll();
     delay(5);

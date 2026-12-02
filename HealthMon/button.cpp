@@ -153,6 +153,7 @@ void buttonBegin() {
 }
 
 void buttonPoll() {
+  tapPoll();
   if (!btnEvent) return;
   noInterrupts();
   uint32_t held = btnHeldMs;
