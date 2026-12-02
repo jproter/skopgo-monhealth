@@ -84,12 +84,46 @@ bool webPasswordOk(const String& pass) {
   return diff == 0;
 }
 
+// ---------------------------------------------------------------- the display's images for each result
+void indicationDefault(uint8_t kind, Indication& out) {
+  out = Indication();
+  if (kind == IND_OK) {                             // a smiley, steady
+    memcpy(out.on, SMILEY, 8);
+  } else if (kind == IND_ALARM) {                   // a bell, its rays blinking
+    out.blink = true;
+    for (uint8_t r = 0; r < 8; r++) { out.on[r] = BELL[r] | BELL_RAYS[r]; out.off[r] = BELL[r]; }
+  } else {                                          // an exclamation mark, flashing
+    out.blink = true;
+    memcpy(out.on, EXCLAMATION, 8);
+  }
+}
+
+String frameHex(const uint8_t f[8]) {
+  char b[17];
+  for (uint8_t r = 0; r < 8; r++) snprintf(b + r * 2, 3, "%02x", f[r]);
+  return b;
+}
+
+bool frameFromHex(const String& hex, uint8_t f[8]) {
+  if (hex.length() != 16) return false;
+  uint8_t out[8];
+  for (uint8_t r = 0; r < 8; r++) {
+    char* end;
+    char two[3] = {hex[r * 2], hex[r * 2 + 1], 0};
+    out[r] = strtoul(two, &end, 16);
+    if (*end || !isxdigit(two[0]) || !isxdigit(two[1])) return false;
+  }
+  memcpy(f, out, 8);
+  return true;
+}
+
 // ---------------------------------------------------------------- load and save
 void settingsDefaults() {
   cfg = Settings();
   cfg.apSsid = "HealthMon-" + boardTag();
   cfg.apPass = "healthmon";
   cfg.tz = TZ_OPTIONS[0].posix;
+  for (uint8_t k = 0; k < IND_COUNT; k++) indicationDefault(k, cfg.ind[k]);
   struct { const char* name; const char* url; uint8_t kind; uint16_t slowMs; } const DEFAULT_DEVICES[] = {
     {"JOTA2",          "http://10.2.1.5:8000/api/monitor",           CK_TEXT, 0},
     {"SkopKD",         "http://10.2.1.2:8088/health?format=json",    CK_JSON, 0},
@@ -137,6 +171,22 @@ bool settingsLoad() {
     else if (k == "web_salt")    { cfg.webSalt = v; hasWebLines = true; }
     else if (k == "web_hash")    { cfg.webHash = v; hasWebLines = true; }
     else if (k == "tap_on")      cfg.tapOn = v == "1";
+    else if (k == "check_led")   cfg.checkLed = constrain(v.toInt(), 0, 1 + BLINK_TYPES);
+    else if (k.startsWith("blink") && k.length() == 6) {          // blinkN=<on ms>|<off ms>
+      int i = k[5] - '1', bar = v.indexOf('|');
+      if (i >= 0 && i < BLINK_TYPES && bar > 0) {
+        cfg.blinks[i].onMs = constrain(v.substring(0, bar).toInt(), 100, 10000);
+        cfg.blinks[i].offMs = constrain(v.substring(bar + 1).toInt(), 100, 10000);
+      }
+    } else if (k.startsWith("ind") && k.length() == 4) {          // indN=<blink 1|0>|<type 0-2>|<on hex>|<off hex>
+      int i = k[3] - '0';
+      if (i >= 0 && i < IND_COUNT && v.length() >= 37) {
+        Indication in;
+        in.blink = v[0] == '1';
+        in.type = constrain(v[2] - '0', 0, BLINK_TYPES - 1);
+        if (frameFromHex(v.substring(4, 20), in.on) && frameFromHex(v.substring(21, 37), in.off)) cfg.ind[i] = in;
+      }
+    }
     else if (k == "tap_min")     cfg.tapMin = constrain(v.toInt(), 1, 500);
     else if (k == "quiet_min")   cfg.quietMin = constrain(v.toInt(), 1, 1440);
     else if (k == "quiet_worse") cfg.quietWorse = v == "1";
@@ -187,6 +237,11 @@ bool settingsSave() {
   f.printf("wiring=%u\n", cfg.wiring);
   f.printf("web_salt=%s\n", cfg.webSalt.c_str());
   f.printf("web_hash=%s\n", cfg.webHash.c_str());
+  f.printf("check_led=%u\n", cfg.checkLed);
+  for (uint8_t i = 0; i < BLINK_TYPES; i++) f.printf("blink%u=%u|%u\n", i + 1, cfg.blinks[i].onMs, cfg.blinks[i].offMs);
+  for (uint8_t i = 0; i < IND_COUNT; i++)
+    f.printf("ind%u=%d|%u|%s|%s\n", i, cfg.ind[i].blink ? 1 : 0, cfg.ind[i].type, frameHex(cfg.ind[i].on).c_str(),
+             frameHex(cfg.ind[i].off).c_str());
   f.printf("tap_on=%d\n", cfg.tapOn ? 1 : 0);
   f.printf("tap_min=%u\n", cfg.tapMin);
   f.printf("quiet_min=%u\n", cfg.quietMin);
@@ -206,6 +261,7 @@ void factoryReset() {
   Serial.println(F("\nFactory reset: erasing every setting and restarting"));
   LittleFS.remove(FILE_NAME);
   LittleFS.remove("/silence.txt");
+  webSessionsClear();
   for (uint8_t i = 0; i < 3; i++) {             // three full blinks: it's done
     displayAll(true);
     delay(250);

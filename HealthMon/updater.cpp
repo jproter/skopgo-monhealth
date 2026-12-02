@@ -9,9 +9,9 @@
 #include <ESP8266WiFi.h>
 #include <ESP8266HTTPClient.h>
 #include <ESP8266httpUpdate.h>
-#include <WiFiClientSecureBearSSL.h>
 #include <time.h>
 #include "app.h"
+#include "quiettls.h"
 
 static String result = "No check yet";
 static uint16_t resultSeq = 0;                   // goes up with every new result, so the page sees it change
@@ -61,8 +61,7 @@ int compareVersions(String a, String b) {
 }
 
 static bool latestTag(String& tag, String& err) {
-  BearSSL::WiFiClientSecure client;
-  client.setInsecure();
+  QuietTls client;
   HTTPClient http;
   http.setTimeout(10000);
   http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
@@ -142,8 +141,7 @@ constexpr const char* ReleaseScanner::KEYS[4];
 
 uint8_t updateReleases(Release out[], uint8_t max, String& err) {
   if (WiFi.status() != WL_CONNECTED) { err = "Not connected to Wi-Fi"; return 0; }
-  BearSSL::WiFiClientSecure client;
-  client.setInsecure();
+  QuietTls client;
   HTTPClient http;
   http.setTimeout(10000);
   http.useHTTP10(true);                          // no chunked answer: the stream is the JSON itself
@@ -212,8 +210,7 @@ String updateTo(const String& tag) {
   if (!validTag(tag)) return setResult("Not a release: " + tag);
   Serial.printf("update: installing %s over %s\n", tag.c_str(), FW_VERSION);
   displayShow(ARROW_DOWN);
-  BearSSL::WiFiClientSecure client;
-  client.setInsecure();
+  QuietTls client;
   ESPhttpUpdate.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
   ESPhttpUpdate.rebootOnUpdate(true);
   String url = "https://github.com/" UPDATE_REPO "/releases/download/" + tag + "/" UPDATE_ASSET;

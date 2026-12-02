@@ -86,11 +86,24 @@ const uint8_t ARROW_DOWN[8] = {     // installing an update
 };
 const uint8_t CORNER[8] = {0b00000001, 0, 0, 0, 0, 0, 0, 0};
 
-static uint8_t lastFrame[8];                  // the last frame asked for, before rotation (redrawn on a rotation change)
+// What was last asked for, before rotation (redrawn on a rotation change).
+static uint8_t lastOn[8], lastOff[8];
+static uint16_t lastOnMs = 0, lastOffMs = 0;  // 0 = steady: only lastOn
+static uint8_t lastLedMode = 0;
+static uint16_t lastLedOn = 0, lastLedOff = 0;
 static uint8_t quarterTurns = 0;              // image rotation: 0, 1 = 90 clockwise, 2 = 180, 3 = 90 counter-clockwise
 
-// What the timer keeps sending: the rows as they go to the chip (after rotation), and its set-up.
-static volatile uint8_t rowsOut[8];
+// What the timer keeps sending: two images as they go to the chip (after rotation), and its set-up. It alternates
+// between them itself, so a blink keeps its beat while the main loop waits on a slow check. Times are in timer ticks
+// (0.5 ms); counters count down rather than using %, which would be a library call from flash.
+static volatile uint8_t rowsA[8], rowsB[8];   // the ON image, and the OFF one
+static volatile uint16_t ticksA = 0, ticksB = 0;   // ticksB 0 = steady: only rowsA
+static volatile uint16_t ticksLeft = 0;
+static volatile bool showingB = false;
+static volatile uint8_t ledRow = 0, ledMask = 0;   // the check LED (the image's top-right LED) once rotated
+static volatile uint8_t ledMode = 0;          // 0 = not shown, 1 = lit, 2 = blinking
+static volatile uint16_t ledTicksOn = 0, ledTicksOff = 0, ledLeft = 0;
+static volatile bool ledDark = false;
 static volatile uint8_t brightnessNow = 4;
 static volatile uint8_t testMode = 0;         // 1 = the chip's own test: every LED at full brightness
 static volatile uint8_t tick = 0;
@@ -104,10 +117,41 @@ int16_t rotationDegrees(long degrees) {
   return q == 3 ? -90 : (int16_t)(q * 90);
 }
 
+// The image as it goes to the chip: rotated (and turned by the orientation constants above).
+static void rotateInto(const uint8_t frame[8], volatile uint8_t out[8]) {
+  for (uint8_t pr = 0; pr < 8; pr++) {
+    uint8_t bits = 0;
+    for (uint8_t pc = 0; pc < 8; pc++) {
+      uint8_t r = pr, c = pc;
+      if (TRANSPOSE) { uint8_t t = r; r = c; c = t; }
+      if (FLIP_X) c = 7 - c;
+      if (FLIP_Y) r = 7 - r;
+      uint8_t sr = r, sc = c;                 // the frame pixel that lands at (r, c) once the image is rotated
+      switch (quarterTurns) {
+        case 1: sr = 7 - c; sc = r;     break;  //  90 clockwise
+        case 2: sr = 7 - r; sc = 7 - c; break;  // 180
+        case 3: sr = c;     sc = 7 - r; break;  //  90 counter-clockwise
+      }
+      if (frame[sr] & (0x80 >> sc)) bits |= (0x80 >> pc);
+    }
+    out[pr] = bits;
+  }
+}
+
+static void placeCheckLed() {
+  uint8_t rows[8];
+  rotateInto(CORNER, rows);
+  for (uint8_t r = 0; r < 8; r++) if (rows[r]) { ledRow = r; ledMask = rows[r]; }
+}
+
+static uint16_t ticksOf(uint16_t ms) { return ms > 30000 ? 60000 : ms * 2; }
+
 void displaySetRotation(int16_t degrees) {
   int16_t d = rotationDegrees(degrees);
   quarterTurns = d == -90 ? 3 : d / 90;
-  displayShow(lastFrame);
+  placeCheckLed();
+  rotateInto(lastOn, rowsA);
+  rotateInto(lastOff, rowsB);
 }
 
 static inline void IRAM_ATTR waitCycles(uint32_t n) {
@@ -140,9 +184,19 @@ static void IRAM_ATTR sendWord(uint8_t reg, uint8_t data) {
 // the chip misreads is put right before the eye can see it. About 25 us of sending per tick.
 static void IRAM_ATTR refreshIsr() {
   if (frozen) return;
+  if (ticksB) {                               // a blink: switch image when this one's time is up
+    if (ticksLeft) ticksLeft = ticksLeft - 1;
+    else { showingB = !showingB; ticksLeft = showingB ? ticksB : ticksA; }
+  }
+  if (ledMode == 2) {
+    if (ledLeft) ledLeft = ledLeft - 1;
+    else { ledDark = !ledDark; ledLeft = ledDark ? ledTicksOff : ledTicksOn; }
+  }
   uint8_t t = tick++;
   uint8_t row = t & 7;
-  sendWord(row + 1, rowsOut[row]);
+  uint8_t bits = (ticksB && showingB) ? rowsB[row] : rowsA[row];
+  if (row == ledRow && (ledMode == 1 || (ledMode == 2 && !ledDark))) bits |= ledMask;
+  sendWord(row + 1, bits);
   if (row == 7) {                             // (a counter rather than % 5: no library call from flash in here)
     uint8_t step = setupStep;
     setupStep = step >= 4 ? 0 : step + 1;
@@ -170,7 +224,8 @@ void displayInit(uint8_t brightness, uint8_t wiring) {
   pinMode(clk, OUTPUT);
   pinMode(cs, OUTPUT);
   brightnessNow = brightness;
-  for (uint8_t r = 0; r < 8; r++) rowsOut[r] = 0;
+  for (uint8_t r = 0; r < 8; r++) rowsA[r] = rowsB[r] = 0;
+  placeCheckLed();
   timer1_attachInterrupt(refreshIsr);
   timer1_enable(TIM_DIV16, TIM_EDGE, TIM_LOOP);   // 80 MHz / 16 = 5 MHz
   timer1_write(2500);                             // 0.5 ms
@@ -184,48 +239,78 @@ void displayFreeze(bool on) {
   frozen = on;
 }
 
+void displayQuiet(bool on) {
+  if (on) {
+    timer1_disable();                         // not even the interrupt's entry runs: no stack borrowed at all
+  } else {
+    timer1_enable(TIM_DIV16, TIM_EDGE, TIM_LOOP);
+    timer1_write(2500);
+  }
+}
+
 // Lights the matrix in four steps, printing each on the serial port. Takes about 8 s, then shows what it showed before.
 void displayTest() {
   Serial.println(F("\n[display] test 1/4: all LEDs at full brightness (the chip's own test mode), 3 s"));
+  uint16_t keepB = ticksB;
+  uint8_t keepLed = ledMode;
+  ticksB = 0;                                 // the steps below are steady, with no check LED over them
+  ledMode = 0;
   testMode = 1;
   delay(3000);
   testMode = 0;
   Serial.println(F("[display] test 2/4: each row, top to bottom"));
   for (uint8_t r = 0; r < 8; r++) {
-    for (uint8_t i = 0; i < 8; i++) rowsOut[i] = i == r ? 0xFF : 0x00;
+    for (uint8_t i = 0; i < 8; i++) rowsA[i] = i == r ? 0xFF : 0x00;
     delay(200);
   }
   Serial.println(F("[display] test 3/4: each column, left to right"));
   for (uint8_t c = 0; c < 8; c++) {
-    for (uint8_t i = 0; i < 8; i++) rowsOut[i] = 0x80 >> c;
+    for (uint8_t i = 0; i < 8; i++) rowsA[i] = 0x80 >> c;
     delay(200);
   }
   Serial.printf("[display] test 4/4: all LEDs at the set brightness (%u of 15), 2 s\n", brightnessNow);
-  for (uint8_t i = 0; i < 8; i++) rowsOut[i] = 0xFF;
+  for (uint8_t i = 0; i < 8; i++) rowsA[i] = 0xFF;
   delay(2000);
   Serial.println(F("[display] test done"));
-  displayShow(lastFrame);
+  rotateInto(lastOn, rowsA);
+  ticksB = keepB;
+  ledMode = keepLed;
+}
+
+void displayBlink(const uint8_t on[8], const uint8_t off[8], uint16_t onMs, uint16_t offMs) {
+  if (!onMs || !offMs) { offMs = onMs = 0; off = on; }
+  bool same = onMs == lastOnMs && offMs == lastOffMs && !memcmp(on, lastOn, 8) && !memcmp(off, lastOff, 8);
+  if (same) return;                           // called over and over with the same: keep the beat going
+  if (on != lastOn) memcpy(lastOn, on, 8);
+  if (off != lastOff) memcpy(lastOff, off, 8);
+  lastOnMs = onMs;
+  lastOffMs = offMs;
+  ticksB = 0;                                 // the timer shows A alone while the images change
+  rotateInto(lastOn, rowsA);
+  rotateInto(lastOff, rowsB);
+  showingB = false;                           // a new image starts with its ON half
+  ticksA = ticksOf(onMs);
+  ticksLeft = ticksA;
+  ticksB = ticksOf(offMs);
+}
+
+void displayCheckLed(uint8_t mode, uint16_t onMs, uint16_t offMs) {
+  if (mode == 2 && (!onMs || !offMs)) mode = 1;
+  if (mode == lastLedMode && (mode != 2 || (onMs == lastLedOn && offMs == lastLedOff))) return;
+  lastLedMode = mode;
+  lastLedOn = onMs;
+  lastLedOff = offMs;
+  ledMode = 0;
+  ledTicksOn = ticksOf(onMs);
+  ledTicksOff = ticksOf(offMs);
+  ledDark = false;
+  ledLeft = ledTicksOn;
+  ledMode = mode;
 }
 
 void displayShow(const uint8_t frame[8]) {
-  if (frame != lastFrame) memcpy(lastFrame, frame, 8);
-  for (uint8_t pr = 0; pr < 8; pr++) {
-    uint8_t bits = 0;
-    for (uint8_t pc = 0; pc < 8; pc++) {
-      uint8_t r = pr, c = pc;
-      if (TRANSPOSE) { uint8_t t = r; r = c; c = t; }
-      if (FLIP_X) c = 7 - c;
-      if (FLIP_Y) r = 7 - r;
-      uint8_t sr = r, sc = c;                 // the frame pixel that lands at (r, c) once the image is rotated
-      switch (quarterTurns) {
-        case 1: sr = 7 - c; sc = r;     break;  //  90 clockwise
-        case 2: sr = 7 - r; sc = 7 - c; break;  // 180
-        case 3: sr = c;     sc = 7 - r; break;  //  90 counter-clockwise
-      }
-      if (frame[sr] & (0x80 >> sc)) bits |= (0x80 >> pc);
-    }
-    rowsOut[pr] = bits;
-  }
+  displayCheckLed(0, 0, 0);
+  displayBlink(frame, frame, 0, 0);
 }
 
 // ---------------------------------------------------------------- scrolling text (the IP address, the error list)

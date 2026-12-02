@@ -7,13 +7,32 @@
 //   CK_JSON  {"status": ...}:     "ok" (HTTP < 400) -> OK;  "degraded" or HTTP 404 -> ALARM;  anything else -> DOWN
 #include <ESP8266WiFi.h>
 #include <ESP8266HTTPClient.h>
-#include <WiFiClientSecureBearSSL.h>
 #include <memory>
 #include "app.h"
+#include "quiettls.h"
 
 static const uint16_t TIMEOUT_MS     = 4000;    // text and JSON checks
 static const uint16_t WEB_TIMEOUT_MS = 10000;   // web pages
 static const int      MAX_BODY       = 4096;    // longest JSON answer read
+
+// ---------------------------------------------------------------- quiet interrupts during TLS set-up (quiettls.h)
+static uint8_t quietDepth = 0;
+static uint32_t stackPeak = 0;
+
+void tlsQuiet(bool on) {
+  if (on) {
+    if (quietDepth++ == 0) { displayQuiet(true); tapQuiet(true); }
+  } else if (quietDepth && --quietDepth == 0) {
+    displayQuiet(false);
+    tapQuiet(false);
+  }
+}
+
+void tlsNoteStack(uint32_t used) {
+  if (used > stackPeak) stackPeak = used;
+}
+
+uint32_t tlsStackPeak() { return stackPeak; }
 
 const char* statusName(Status s) {
   switch (s) {
@@ -74,9 +93,7 @@ Status checkDevice(const Device& d, String& detail) {
 
   std::unique_ptr<WiFiClient> client;
   if (d.url.startsWith("https://")) {
-    auto* tls = new BearSSL::WiFiClientSecure();
-    tls->setInsecure();                          // a status light: reachability matters, not the certificate
-    client.reset(tls);
+    client.reset(new QuietTls());                // certificate not checked: a status light needs reachability
   } else {
     client.reset(new WiFiClient());
   }

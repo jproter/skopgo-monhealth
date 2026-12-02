@@ -4,8 +4,10 @@
 //   every device answers OK                -> small smiley, steady
 //   some device answers ALARM, none down   -> bell, steady, with rays around it blinking 2 s on / 0.5 s off
 //   some device doesn't answer             -> exclamation mark, flashing 2 s on / 0.5 s off
+// (the defaults: each image, whether it blinks, and the three blink types' timings are set on the settings page)
 //
-// The top-right LED lights while a check runs and for 0.3 s after it, and during the 3 s start-up window.
+// The top-right LED lights (or blinks, cfg.checkLed) while a check runs, and for 0.3 s after it, and during the 3 s
+// start-up window.
 // The bottom-right LED lights while silenced errors are hidden.
 // Tapping the box (taps.cpp): 1 tap = the devices in error, 2 = the IP address, 3 = silence the current errors.
 // RST: once = show the IP address, twice = setup hotspot, held 10-20 s then once more = factory reset (button.cpp).
@@ -22,14 +24,12 @@ static const uint32_t JOIN_TIMEOUT_MS = 20000;   // no address by then at start-
 static const uint32_t WIFI_LOST_MS    = 60000;   // Wi-Fi lost this long while monitoring: the setup hotspot opens
 static const uint32_t HOLD_WAIT_MS    = 20000;   // how long to wait for the internet time to judge a RST hold
 static const uint32_t ERASE_ASK_MS    = 8000;    // after a 10-20 s hold: how long a RST press confirms the reset
-static const uint32_t FLASH_ON_MS     = 2000;
-static const uint32_t FLASH_OFF_MS    = 500;
+static const uint32_t PREVIEW_MS      = 8000;    // a status image tried from the settings page stays this long
 static const uint32_t CHECK_LED_MS    = 300;
 
 Status   overallStatus = ST_UNKNOWN;
 Status   lastStatus[MAX_DEVICES];
 String   lastDetail[MAX_DEVICES];
-static uint32_t statusSince   = 0;     // the flash starts "on" when the status changes
 uint32_t lastCheckAt = 0;
 static bool     checkedOnce   = false;
 static bool     checking      = false;
@@ -40,25 +40,55 @@ static uint32_t wifiLostAt    = 0;
 
 static bool wifiReady() { return WiFi.status() == WL_CONNECTED && WiFi.localIP().isSet(); }
 
+static Indication previewInd;          // a status image tried from the settings page
+static BlinkType previewBlink;
+static uint32_t previewUntil = 0;      // 0 = no preview
+
+void previewIndication(const Indication& ind, const BlinkType& bt) {
+  previewInd = ind;
+  previewBlink = bt;
+  previewUntil = millis() + PREVIEW_MS;
+  if (!previewUntil) previewUntil = 1;
+}
+
+// The image for the overall result (cfg.ind, drawn on the settings page), blinking by its blink type. The display's
+// timer does the blinking, so it keeps its beat during slow checks; the same image again changes nothing.
 static void render() {
   if (displayScrolling()) return;                         // the IP address or the error list is rolling by
   uint32_t now = millis();
-  uint8_t frame[8] = {0};
-  const uint8_t* shape = nullptr;
-  bool flashes = false;
-  switch (overallStatus) {
-    case ST_OK:    shape = SMILEY; break;
-    case ST_ALARM: shape = BELL; break;          // the rays blink below
-    case ST_DOWN:  shape = EXCLAMATION; flashes = true; break;
-    default:       break;                         // nothing monitored yet: only the check LED
+  bool preview = previewUntil && (int32_t)(previewUntil - now) > 0;
+  if (!preview) previewUntil = 0;
+  const Indication* ind = nullptr;
+  if (preview) ind = &previewInd;
+  else if (overallStatus == ST_OK) ind = &cfg.ind[IND_OK];
+  else if (overallStatus == ST_ALARM) ind = &cfg.ind[IND_ALARM];
+  else if (overallStatus == ST_DOWN) ind = &cfg.ind[IND_DOWN];
+  uint8_t on[8] = {0}, off[8] = {0};                     // nothing monitored yet: blank, only the check LED
+  uint16_t onMs = 0, offMs = 0;
+  if (ind) {
+    memcpy(on, ind->on, 8);
+    if (ind->blink) {
+      const BlinkType& bt = preview ? previewBlink : cfg.blinks[ind->type];
+      memcpy(off, ind->off, 8);
+      onMs = bt.onMs;
+      offMs = bt.offMs;
+    }
   }
-  bool on = (now - statusSince) % (FLASH_ON_MS + FLASH_OFF_MS) < FLASH_ON_MS;
-  if (shape && (!flashes || on)) memcpy(frame, shape, 8);
-  if (overallStatus == ST_ALARM && on)
-    for (uint8_t r = 0; r < 8; r++) frame[r] |= BELL_RAYS[r];
-  if (checking || (int32_t)(checkLedUntil - now) > 0) frame[0] |= 0x01;   // top-right LED
-  if (silenceHidingCount()) frame[7] |= 0x01;                               // bottom-right LED: errors silenced
-  displayShow(frame);
+  if (!preview && silenceHidingCount()) { on[7] |= 0x01; off[7] |= 0x01; }   // bottom-right LED: errors silenced
+  displayBlink(on, off, onMs, offMs);
+
+  uint8_t led = 0;                                        // top-right LED: a check is running (cfg.checkLed)
+  uint16_t ledOn = 0, ledOff = 0;
+  if (!preview && cfg.checkLed) {
+    if (checking && cfg.checkLed >= 2) {
+      led = 2;
+      ledOn = cfg.blinks[cfg.checkLed - 2].onMs;
+      ledOff = cfg.blinks[cfg.checkLed - 2].offMs;
+    } else if (checking || (int32_t)(checkLedUntil - now) > 0) {
+      led = 1;
+    }
+  }
+  displayCheckLed(led, ledOn, ledOff);
 }
 
 void requestCheck() { checkedOnce = false; }
@@ -74,10 +104,7 @@ void refreshOverall() {
     else if (s == ST_ALARM && worst != ST_DOWN) worst = ST_ALARM;
     else if (s == ST_OK && worst == ST_UNKNOWN) worst = ST_OK;
   }
-  if (worst != overallStatus) {
-    overallStatus = worst;
-    statusSince = millis();
-  }
+  overallStatus = worst;
 }
 
 void runCheck() {

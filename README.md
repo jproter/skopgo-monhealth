@@ -16,7 +16,18 @@ An ESP8266 board (Wemos D1 mini, or a NodeMCU) with a MAX7219 8×8 red LED matri
 | Errors silenced | The shape as if those devices were fine, and the bottom-right LED lit |
 | Factory reset | Every LED blinks three times |
 
-It checks every 15 s (configurable). The top-right LED lights while each check runs and for 0.3 s after it. None of the shapes use that LED.
+It checks every 15 s (configurable). The top-right LED lights while each check runs and for 0.3 s after it (it can also blink, or stay off). None of the default shapes use that LED.
+
+### Status images
+
+The smiley, the bell and the exclamation mark above are only the defaults. On the settings page, **Display → Status images**:
+
+- **Blink types:** three speeds, each with its own ON and OFF time (0.1 to 10 s). Defaults: type 1 = 2.0 s / 0.5 s, type 2 = 0.5 s / 0.5 s, type 3 = 0.2 s / 0.8 s.
+- **All good, Alarm, Error:** an 8×8 matrix like the display, where clicking an LED switches it (or drag across several). Tick **Blink** and pick a blink type, and a second matrix appears: the display then alternates between the ON and OFF images. **Try on display** shows the image on the box for 8 s before you save; **Default** brings the original back.
+- The images are drawn as you see them on the box, with the image rotation already applied. Two LEDs (dashed) also light by themselves: the top-right one during checks, the bottom-right one while errors are silenced.
+- **Top-right LED while checking** (in the first card, next to *Check every*): off, lit, or blinking with one of the three types.
+
+The display's own timer does the blinking, so it keeps its beat while the board waits on a slow device. The serial menu (5 → 7, 8, 9) sets the blink types and the check LED, and puts the images back to the defaults.
 
 ### How a device is judged
 
@@ -153,16 +164,16 @@ Tapping 3 times again starts a new silence for what is failing then. The setting
 
 A vibration switch module: a black spring sensor (SW-18010P) and an LM393 comparator on a small board with four pins, **VCC, AO, DO, GND**. It runs on 3.3 V. The firmware only reads DO. AO isn't used: the spring is a switch, so AO only flips between two levels, and reading it often enough to catch a knock would upset the Wi-Fi. A microphone module (sound sensor) is not suitable: it hears voices and doors.
 
-**Soldered D1 mini:** no wires. The D1 mini's other row ends **D5, D6, D7, D8, 3V3**. Put the module's four pins through **D8, D7, D6 and D5**, VCC in D8 and GND in D5 (3V3 stays empty), and solder them. The firmware powers the module from those pins, D5 at 0 V and D8 at 3.3 V, a few mA. **Before soldering, check that VCC is in D8, not in 3V3.** Glue the module down if it can move: the spring must feel the case, not rattle on its own.
+**Soldered D1 mini:** one short wire. The D1 mini's other row ends **D5, D6, D7, D8, 3V3**. Put the module's GND, DO and AO pins through **D5, D6 and D7**, and solder them. Its VCC leg must **not** go into D8: cut it off (or bend it away), and solder a short wire from it to the **3V3** hole next to D8. D8 stays empty. The firmware switches the module on by driving D5 to 0 V, a few mA. Glue the module down if it can move: the spring must feel the case, not rattle on its own.
 
 | Module | D1 mini |
 |---|---|
-| VCC | D8 |
+| VCC | 3V3, by a short wire (not D8) |
 | AO | D7 (not used) |
 | DO | D6 |
 | GND | D5 |
 
-D8 must be low when the chip starts, or it won't run the firmware. It is: until the firmware raises D8, D5 floats, so the module has no ground and can't pull D8 up, and the D1 mini's own pull-down holds it low. A restart by the firmware (an update, **Restart**) doesn't read D8 again; only a power-up or the RST button does, and while RST is held the module's supply drains through that pull-down in about a millisecond.
+Why not VCC in D8: D8 must be low when the chip starts, or it doesn't run the firmware. While the chip is in reset it pulls D5, D6 and D7 up a little, and through the module that raises a VCC leg sitting in D8. Every RST press or USB reset then hung the board: the serial port shows `boot mode:(7,6)` and `waiting for host` at 74880 baud, and only unplugging it helped.
 
 **Wired (NodeMCU):** VCC to 3V3, GND to G, DO to D1 (D5 to D7 drive the display there).
 
@@ -173,8 +184,10 @@ Settings page **Display → Tap sensor fitted** (on by default) or serial menu 1
 A knock makes the spring ring, and DO switches many times; the harder the knock, the more it switches. The firmware counts those changes for each knock (it ends after 50 ms of stillness): that number is the knock's **strength**. A knock counts as a tap when its strength reaches the **minimum strength** (1 = every knock counts, the default) and it starts at least 150 ms after the last tap.
 
 1. Turn the module's trimmer once, as sensitive as it goes without its DO LED flickering while nothing moves.
-2. Open the settings page, **Display → Tap sensor and silence**. **Knocks, live** shows each knock as it happens: its strength, how long it rang, and whether it counted (green). A blue line marks the minimum strength, and moves as you type a new one.
-3. Tap the box a few times, then knock the table it stands on. Set the minimum strength between the two, and **Save**.
+2. Open the settings page, **Display → Tap sensor and silence**, and press **Calibrate…**. Step 1: tap the box 3 times the way you'll use it. Step 2: do what shouldn't count (knock the table, put a cup down next to it), then **Done**. It suggests a minimum strength between the two and saves it with **Use N and save**. While it calibrates, taps do nothing on the display.
+3. Or set it by hand with the **How hard a tap must be** slider (Light ↔ Hard, or type the number). **Knocks, live** shows each knock as it happens: its strength, how long it rang, and whether it counted (green); a blue line marks the minimum strength and moves with the slider. Then **Save**.
+
+If calibrating says bumps were as strong as taps, turn the trimmer a little towards less sensitive and calibrate again.
 
 In the serial menu: 14 → 9 switches on the live knock log, `[tap] burst: 14 changes, 38 ms -> tap`, and 14 → 8 sets the minimum strength. A finished run of taps is always printed, `[tap] 2 taps`.
 
@@ -201,7 +214,7 @@ The page always asks for a password, on the network and on the hotspot.
 - **Change it** on the page under **Access**. Other browsers signed in to the board are signed out.
 - **Forgot it?** Serial menu 12 removes it, and the next sign-in sets a new one. A factory reset erases it too.
 
-The sign-in screen also explains the RST button and, with a tap sensor fitted, what the taps do. After 5 wrong passwords in a row, sign-in pauses for 30 s. Each sign-in lasts until you sign out, or 8 hours without using the page.
+The sign-in screen also explains the RST button and, with a tap sensor fitted, what the taps do. After 5 wrong passwords in a row, sign-in pauses for 30 s. Each sign-in lasts until you sign out, or 8 hours without using the page. A sign-in survives the board restarting (an update, RST, a crash): it's kept in the chip's RTC memory, which only a power cut clears. **System** shows how long the board has been running and why it last restarted.
 
 ### Menu
 
@@ -210,7 +223,7 @@ The sign-in screen also explains the RST button and, with a tap sensor fitted, w
 | Status | Overall result, when it last checked, Wi-Fi, address, signal and time, each device's last answer, the silence. **Check now**, **Show IP on display**, **Show errors on display**, **Silence errors** / **End silence**. |
 | Devices | Up to 10, each with a name, URL, check type, slow limit (web pages) and an on/off switch. Add and remove. |
 | Network | The Wi-Fi to join, picked from a scan or typed in, and the setup hotspot's name and password. |
-| Display | Brightness (0–15), image rotation (0°, 90°, 180° or −90°), seconds between checks, the display test, and the tap sensor and silence rules. |
+| Display | Brightness (0–15), image rotation (0°, 90°, 180° or −90°), seconds between checks, the top-right LED while checking, the blink types and the status images, the display test, and the tap sensor and silence rules. |
 | Updates | Automatic daily update, its hour and time zone, **Update now**, **Check now** (every release: install a newer one or go back to an older one), and installing a `.bin` file. |
 | Access | Changing the password, signing out. |
 | System | Board details, the wiring, the RST guide, **Restart** and **Factory reset** (type `ERASE` to confirm). |
@@ -257,7 +270,7 @@ Choose:
 | 2 Wi-Fi (router) | Pick a network from a scan or type its name, then its password; change the password |
 | 3 Setup hotspot | Its name and password |
 | 4 Monitored devices | List with on/off, last result and check type; `a` adds one (URL, name, check type, slow limit); a number opens it to rename, change the URL or check type or slow limit, switch monitoring, check it, or remove it |
-| 5 Display | Brightness (0–15), seconds between checks, image rotation, wiring, display test |
+| 5 Display | Brightness (0–15), seconds between checks, image rotation, wiring, display test, glitch hunt, blink types, top-right LED while checking, status images back to the defaults |
 | 6 Updates | Automatic daily update on/off, its hour, the time zone, update now, check versions (install one, or go back to an older one) |
 | 7 Check devices now | Asks every saved device and prints each answer |
 | 8 Live check log | Prints each device's answer at every check (off by default, so the menu stays readable) |
@@ -350,6 +363,7 @@ Switch on menu 8, *Live check log*, to see each check, for example `[check] JOTA
 | `HealthMon/taps.cpp` | The tap sensor, the error list, the silence and its rules |
 | `HealthMon/display.cpp` | MAX7219 driver, pins for each wiring, orientation, the shapes, the font and scrolling text |
 | `HealthMon/monitor.cpp` | Asking one device and judging its answer |
+| `HealthMon/quiettls.h` | The HTTPS client: the display timer and the tap sensor pause while it connects, so BearSSL's stack can't overflow |
 | `HealthMon/portal.cpp` | The setup hotspot, the web server, sign-in and the page's JSON API |
 | `HealthMon/webpage.h` | The settings page itself (HTML, styles and script) |
 | `HealthMon/settings.cpp` | Saving and loading settings, the page's password, factory reset |

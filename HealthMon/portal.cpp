@@ -6,7 +6,8 @@
 //    by itself when there's no Wi-Fi.
 //  - While monitoring (webBegin(false) + webPoll): the same page at the board's own IP on the router.
 //
-// Both ask for the page's password and then keep a session cookie. A board with no password yet takes an empty one
+// Both ask for the page's password and then keep a session cookie. The sign-ins are also kept in the RTC memory, so a
+// restart (an update, a crash, RST, the page's Restart) doesn't sign anyone out; only a power cut does. A board with no password yet takes an empty one
 // at the first sign-in and has to set a password before anything else. Every POST needs the header "X-HM: 1", which
 // a page on another site can't send, so it can't change settings through a signed-in browser.
 #include <ESP8266WiFi.h>
@@ -31,7 +32,7 @@ bool consoleInPortal = false;
 static const uint32_t IDLE_RESTART_MS  = 10UL * 60UL * 1000UL;  // hotspot with no page use for 10 min: restart
 static const uint32_t BACK_ONLINE_MS   = 60UL * 1000UL;         // opened for lack of Wi-Fi, Wi-Fi is back, page idle 1 min
 static const uint32_t SESSION_IDLE_MS  = 8UL * 3600UL * 1000UL; // signed out after 8 h without using the page
-static const uint8_t  MAX_SESSIONS     = 4;
+static const uint8_t  MAX_SESSIONS     = 6;
 static const uint8_t  MAX_FAILURES     = 5;                     // wrong passwords in a row before a 30 s pause
 static const uint32_t LOCKOUT_MS       = 30000;
 static const size_t   MIN_PASSWORD     = 6;
@@ -90,13 +91,61 @@ static String cookieToken() {
   return t;
 }
 
+// ---- kept in the RTC memory: blocks 32-57, after button.cpp's note (16-23) and before the OTA updater's (64 and up)
+static const uint32_t RTC_SESS_BLOCK = 32;
+static const uint32_t RTC_SESS_MAGIC = 0x484D5331;   // "HMS1"
+struct RtcSessions { uint32_t magic; uint32_t check; uint8_t tok[MAX_SESSIONS][16]; };
+
+static uint32_t sessCheck(const RtcSessions& r) {
+  uint32_t h = 2166136261u;
+  const uint8_t* p = &r.tok[0][0];
+  for (size_t i = 0; i < sizeof(r.tok); i++) h = (h ^ p[i]) * 16777619u;
+  return h ^ r.magic;
+}
+
+static void sessionsSave() {
+  RtcSessions r;
+  memset(&r, 0, sizeof(r));
+  r.magic = RTC_SESS_MAGIC;
+  for (uint8_t i = 0; i < MAX_SESSIONS; i++) {
+    const String& t = sessions[i].token;
+    if (t.length() != 32) continue;
+    for (uint8_t b = 0; b < 16; b++) r.tok[i][b] = strtoul(t.substring(b * 2, b * 2 + 2).c_str(), nullptr, 16);
+  }
+  r.check = sessCheck(r);
+  ESP.rtcUserMemoryWrite(RTC_SESS_BLOCK, (uint32_t*)&r, sizeof(r));
+}
+
+static void sessionsLoad() {
+  RtcSessions r;
+  if (!ESP.rtcUserMemoryRead(RTC_SESS_BLOCK, (uint32_t*)&r, sizeof(r)) || r.magic != RTC_SESS_MAGIC || r.check != sessCheck(r)) return;
+  uint32_t now = millis();
+  uint8_t n = 0;
+  for (uint8_t i = 0; i < MAX_SESSIONS; i++) {
+    bool any = false;
+    for (uint8_t b = 0; b < 16; b++) any |= r.tok[i][b] != 0;
+    if (!any) continue;
+    char hex[33];
+    for (uint8_t b = 0; b < 16; b++) snprintf(hex + b * 2, 3, "%02x", r.tok[i][b]);
+    sessions[i].token = hex;
+    sessions[i].lastUse = now;                     // their idle time starts again from this start-up
+    n++;
+  }
+  if (n) Serial.printf("Settings page: %u sign-in%s kept from before the restart\n", n, n == 1 ? "" : "s");
+}
+
+void webSessionsClear() {
+  for (auto& s : sessions) s.token = "";
+  sessionsSave();
+}
+
 static int8_t findSession() {
   String t = cookieToken();
   if (t.length() != 32) return -1;
   uint32_t now = millis();
   for (int8_t i = 0; i < MAX_SESSIONS; i++) {
     if (sessions[i].token.isEmpty() || sessions[i].token != t) continue;
-    if (now - sessions[i].lastUse > SESSION_IDLE_MS) { sessions[i].token = ""; return -1; }
+    if (now - sessions[i].lastUse > SESSION_IDLE_MS) { sessions[i].token = ""; sessionsSave(); return -1; }
     sessions[i].lastUse = now;
     return i;
   }
@@ -114,11 +163,14 @@ static void startSession() {
   sessions[slot].token = t;
   sessions[slot].lastUse = millis();
   current = slot;
-  server.sendHeader(F("Set-Cookie"), "hm_session=" + t + F("; Path=/; HttpOnly; SameSite=Strict"));
+  sessionsSave();
+  // Max-Age: a phone's browser keeps it when it closes the tab; the board signs it out after 8 h unused anyway.
+  server.sendHeader(F("Set-Cookie"), "hm_session=" + t + F("; Path=/; Max-Age=28800; HttpOnly; SameSite=Strict"));
 }
 
 static void endSessions(int8_t keep) {
   for (int8_t i = 0; i < MAX_SESSIONS; i++) if (i != keep) sessions[i].token = "";
+  sessionsSave();
 }
 
 static bool fromThisPage() { return server.header("X-HM") == "1"; }
@@ -181,12 +233,24 @@ static void handleLogin() {
 static void handleLogout() {
   if (!fromThisPage()) { fail(403, F("Request refused"), "origin"); return; }
   int8_t s = findSession();
-  if (s >= 0) sessions[s].token = "";
+  if (s >= 0) { sessions[s].token = ""; sessionsSave(); }
   server.sendHeader(F("Set-Cookie"), F("hm_session=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict"));
   ok();
 }
 
 // ---------------------------------------------------------------- state
+static void indJson(String& j, const Indication& in) {
+  j += F("{\"blink\":");
+  j += jb(in.blink);
+  j += F(",\"type\":");
+  j += in.type;
+  j += F(",\"on\":\"");
+  j += frameHex(in.on);
+  j += F("\",\"off\":\"");
+  j += frameHex(in.off);
+  j += F("\"}");
+}
+
 static String stateJson() {
   bool joined = WiFi.status() == WL_CONNECTED;
   String j;
@@ -199,6 +263,10 @@ static String stateJson() {
   j += portalWhy == PORTAL_NO_WIFI ? F("\"no_wifi\"") : F("\"asked\"");
   j += F(",\"uptime\":");
   j += millis() / 1000;
+  j += F(",\"reset\":");
+  j += js(ESP.getResetReason());
+  j += F(",\"tlsPeak\":");
+  j += tlsStackPeak();
   j += F(",\"heap\":");
   j += ESP.getFreeHeap();
   j += F(",\"time\":");
@@ -257,6 +325,30 @@ static String stateJson() {
   j += cfg.brightness;
   j += F(",\"rotation\":");
   j += cfg.rotation;
+  j += F(",\"checkLed\":");
+  j += cfg.checkLed;
+  j += F(",\"blinks\":[");
+  for (uint8_t i = 0; i < BLINK_TYPES; i++) {
+    if (i) j += ',';
+    j += '[';
+    j += cfg.blinks[i].onMs;
+    j += ',';
+    j += cfg.blinks[i].offMs;
+    j += ']';
+  }
+  j += F("],\"ind\":[");
+  for (uint8_t k = 0; k < IND_COUNT; k++) {
+    if (k) j += ',';
+    indJson(j, cfg.ind[k]);
+  }
+  j += F("],\"indDefault\":[");
+  for (uint8_t k = 0; k < IND_COUNT; k++) {
+    if (k) j += ',';
+    Indication d;
+    indicationDefault(k, d);
+    indJson(j, d);
+  }
+  j += ']';
   j += F("},\"taps\":{\"on\":");
   j += jb(cfg.tapOn);
   j += F(",\"pins\":");
@@ -472,10 +564,52 @@ static void handleDisplay() {
   cfg.brightness = constrain(server.arg("bright").toInt(), 0, 15);
   cfg.rotation = rotationDegrees(server.arg("rotation").toInt());
   cfg.checkEverySec = constrain(server.arg("every").toInt(), 5, 3600);
+  if (server.hasArg("checkled")) cfg.checkLed = constrain(server.arg("checkled").toInt(), 0, 1 + BLINK_TYPES);
   displaySetBrightness(cfg.brightness);
   displaySetRotation(cfg.rotation);
   if (!settingsSave()) { fail(500, F("Could not write the settings file.")); return; }
   ok(F("Display saved."));
+}
+
+// One status image from the page's fields s<prefix>_blink, _type, _on and _off.
+static bool indFromArgs(const String& prefix, Indication& in) {
+  in.blink = server.arg(prefix + "blink") == "1";
+  in.type = constrain(server.arg(prefix + "type").toInt(), 0, BLINK_TYPES - 1);
+  return frameFromHex(server.arg(prefix + "on"), in.on) && frameFromHex(server.arg(prefix + "off"), in.off);
+}
+
+static bool blinkFromArgs(const String& prefix, BlinkType& bt) {
+  long on = server.arg(prefix + "on").toInt(), off = server.arg(prefix + "off").toInt();
+  if (on < 100 || on > 10000 || off < 100 || off > 10000) return false;
+  bt.onMs = on;
+  bt.offMs = off;
+  return true;
+}
+
+static void handleIndications() {
+  if (!guard()) return;
+  BlinkType bt[BLINK_TYPES];
+  for (uint8_t i = 0; i < BLINK_TYPES; i++)
+    if (!blinkFromArgs("b" + String(i), bt[i])) { fail(400, "Blink type " + String(i + 1) + ": 0.1 to 10 s on and off."); return; }
+  Indication in[IND_COUNT];
+  for (uint8_t k = 0; k < IND_COUNT; k++)
+    if (!indFromArgs("s" + String(k) + "_", in[k])) { fail(400, F("An image could not be read.")); return; }
+  memcpy(cfg.blinks, bt, sizeof(bt));
+  for (uint8_t k = 0; k < IND_COUNT; k++) cfg.ind[k] = in[k];
+  if (!settingsSave()) { fail(500, F("Could not write the settings file.")); return; }
+  ok(F("Status images saved."));
+}
+
+// Shows one image (as edited, not yet saved) on the display for 8 s.
+static void handleIndPreview() {
+  if (!guard()) return;
+  Indication in;
+  BlinkType bt;
+  if (!indFromArgs("", in)) { fail(400, F("The image could not be read.")); return; }
+  if (in.blink && !blinkFromArgs("b", bt)) { fail(400, F("Blink: 0.1 to 10 s on and off.")); return; }
+  if (!in.blink) bt = BlinkType{0, 0};
+  previewIndication(in, bt);
+  ok(F("On the display for 8 seconds."));
 }
 
 static void handleUpdates() {
@@ -526,6 +660,8 @@ static void handleTapsLive() {
   j += tapLastCount();
   j += F(",\"ago\":");
   j += tapLastAgoSec();
+  j += F(",\"cal\":");
+  j += jb(tapCalibrating());
   j += F(",\"knocks\":[");
   for (uint8_t i = 0; i < n; i++) {
     if (i) j += ',';
@@ -537,10 +673,18 @@ static void handleTapsLive() {
     j += b[i].verdict;
     j += F(",\"ago\":");
     j += (now - b[i].at) / 1000;
+    j += F(",\"n\":");
+    j += b[i].seq;
     j += '}';
   }
   j += F("]}");
   sendJson(200, j);
+}
+
+static void handleTapCalibrate() {
+  if (!guard()) return;
+  tapCalibrate(server.arg("on") == "1");
+  ok();
 }
 
 static void handleShowErrors() {
@@ -696,6 +840,7 @@ static void handleNotFound() {
 void webBegin(bool setupHotspot) {
   hotspot = setupHotspot;
   if (!serverStarted) {
+    sessionsLoad();
     server.collectHeaders("Cookie", "X-HM");
     server.on("/", HTTP_GET, handlePage);
     server.on("/api/info", HTTP_GET, handleInfo);
@@ -708,12 +853,15 @@ void webBegin(bool setupHotspot) {
     server.on("/api/hotspot", HTTP_POST, handleHotspot);
     server.on("/api/devices", HTTP_POST, handleDevices);
     server.on("/api/display", HTTP_POST, handleDisplay);
+    server.on("/api/indications", HTTP_POST, handleIndications);
+    server.on("/api/ind-preview", HTTP_POST, handleIndPreview);
     server.on("/api/updates", HTTP_POST, handleUpdates);
     server.on("/api/wiring", HTTP_POST, handleWiring);
     server.on("/api/taps", HTTP_POST, handleTaps);
     server.on("/api/silence", HTTP_POST, handleSilence);
     server.on("/api/show-errors", HTTP_POST, handleShowErrors);
     server.on("/api/taps-live", HTTP_GET, handleTapsLive);
+    server.on("/api/tap-calibrate", HTTP_POST, handleTapCalibrate);
     server.on("/api/check", HTTP_POST, handleCheck);
     server.on("/api/show-ip", HTTP_POST, handleShowIp);
     server.on("/api/display-test", HTTP_POST, handleDisplayTest);

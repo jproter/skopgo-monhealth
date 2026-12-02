@@ -4,12 +4,11 @@
 // GND in that order, run on 3.3 V. DO changes state, many times, whenever the box is knocked. AO isn't used: the spring
 // is a switch, so AO only flips between two levels, and reading it often enough would upset the Wi-Fi.
 //
-//   Soldered D1 mini: the module's four pins go straight into the D1 mini's D8, D7, D6 and D5 holes (VCC on D8, AO on
-//   D7, DO on D6, GND on D5). The firmware powers it from those pins: D5 drives 0 V, then D8 drives 3.3 V. That's a few
-//   mA, well within what a pin gives. D8 must be low when the chip starts. It is: until the firmware raises it, D5
-//   floats, so the module has no ground and can't pull D8 up, and the D1 mini's own pull-down holds it low. A restart
-//   by the firmware (ESP.restart, an update) doesn't read D8 again; only a power-up or the RST button does, and while
-//   RST is held the module's supply drains through that pull-down in about a millisecond.
+//   Soldered D1 mini: the module's pins go into the D1 mini's D7 (AO), D6 (DO) and D5 (GND) holes, and its VCC leg,
+//   cut away from the D8 hole, is wired to the 3V3 hole next to it. The firmware switches the module on by driving D5
+//   to 0 V. D8 is never connected or driven: it must be low when the chip starts, and with VCC on D8 it wasn't. While
+//   the chip is in reset its pull-ups on D5-D7 fed the module, which raised D8, so every RST press or USB reset hung
+//   the board in its "waiting for host" mode (boot mode 7).
 //   Wired: VCC to 3V3, GND to G, DO to D1 (D5-D7 drive the display there).
 //
 // A knock is a burst of changes on DO, ended by 50 ms of stillness. The harder the knock, the longer the spring rings
@@ -43,6 +42,18 @@ static uint32_t armedAt = 0;
 static uint8_t lastCount = 0;
 static uint32_t lastCountAt = 0;
 bool tapLog = false;
+static uint32_t calibUntil = 0;                  // millis(); 0 = not calibrating
+static const uint32_t CALIB_MS = 120000;
+
+void tapCalibrate(bool on) {
+  calibUntil = on ? millis() + CALIB_MS : 0;
+  if (on && !calibUntil) calibUntil = 1;
+}
+
+bool tapCalibrating() {
+  if (calibUntil && (int32_t)(calibUntil - millis()) <= 0) calibUntil = 0;
+  return calibUntil != 0;
+}
 
 // Kept by the interrupt (times in micros()).
 struct RawBurst { uint16_t edges; uint16_t ms; uint32_t endUs; uint8_t verdict; };
@@ -99,6 +110,7 @@ static void noteBursts() {
     b.ms = r.ms;
     b.verdict = r.verdict;
     b.at = millis() - (micros() - r.endUs) / 1000;
+    b.seq = seenSeq;
     seenSeq++;
     interrupts();
     if (millis() - armedAt < SETTLE_MS) continue;  // the sensor's own power-up
@@ -119,7 +131,7 @@ uint8_t tapRecent(TapBurst out[], uint8_t max) {
 
 String tapPinsText() {
   return cfg.wiring == WIRING_WIRED ? F("VCC to 3V3, GND to G, DO to D1")
-                                    : F("module pins straight into D8 (VCC), D7 (AO), D6 (DO), D5 (GND)");
+                                    : F("AO in D7, DO in D6, GND in D5, and VCC wired to 3V3 (not in D8)");
 }
 
 void tapApply() {
@@ -127,10 +139,7 @@ void tapApply() {
     detachInterrupt(digitalPinToInterrupt(pinDo));
     pinDo = -1;
   }
-  if (cfg.wiring != WIRING_WIRED) {              // soldered: the sensor is powered from D8 and D5 only while in use
-    pinMode(D8, INPUT);                          // the D1 mini's pull-down takes it low
-    pinMode(D5, INPUT);
-  }
+  if (cfg.wiring != WIRING_WIRED) pinMode(D5, INPUT);   // soldered: the module has no ground (off) unless in use
   noInterrupts();
   taps = 0;
   burstEdges = 0;
@@ -140,16 +149,20 @@ void tapApply() {
   if (cfg.wiring == WIRING_WIRED) {
     pinDo = D1;
   } else {
-    digitalWrite(D5, LOW);                       // GND first
+    digitalWrite(D5, LOW);                       // the module's ground: on
     pinMode(D5, OUTPUT);
-    digitalWrite(D8, HIGH);                      // then VCC
-    pinMode(D8, OUTPUT);
     pinMode(D7, INPUT);                          // AO: not used
     pinDo = D6;
   }
   pinMode(pinDo, INPUT_PULLUP);                  // without a module the pin rests high: no false taps
   armedAt = millis();
   attachInterrupt(digitalPinToInterrupt(pinDo), tapIsr, CHANGE);
+}
+
+void tapQuiet(bool on) {
+  if (pinDo < 0) return;
+  if (on) detachInterrupt(digitalPinToInterrupt(pinDo));
+  else attachInterrupt(digitalPinToInterrupt(pinDo), tapIsr, CHANGE);
 }
 
 uint8_t tapLastCount() { return lastCount; }
@@ -345,6 +358,7 @@ void tapPoll() {
   noteBursts();
   if (!over) return;
   if (millis() - armedAt < SETTLE_MS) return;      // the sensor's own power-up
+  if (tapCalibrating()) return;                    // the settings page is measuring knocks: they do nothing
   lastCount = n;
   lastCountAt = millis();
   Serial.printf("\n[tap] %u tap%s\n", n, n == 1 ? "" : "s");

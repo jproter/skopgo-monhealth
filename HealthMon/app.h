@@ -25,6 +25,19 @@ enum Wiring : uint8_t {
 };
 const char* wiringName(uint8_t w);
 
+// How the display shows each overall result (HealthMon.ino), set on the settings page.
+const uint8_t BLINK_TYPES = 3;
+struct BlinkType { uint16_t onMs, offMs; };      // 100-10000 ms each
+enum IndKind : uint8_t { IND_OK, IND_ALARM, IND_DOWN, IND_COUNT };
+struct Indication {
+  bool    blink = false;
+  uint8_t type = 0;                     // which blink type, 0-2 (shown as 1-3)
+  uint8_t on[8] = {0}, off[8] = {0};    // row 0 = top, bit 7 = left; off is used only when it blinks
+};
+void indicationDefault(uint8_t kind, Indication& out);
+String frameHex(const uint8_t f[8]);    // 16 hex digits, row 0 first
+bool   frameFromHex(const String& hex, uint8_t f[8]);
+
 struct Device {
   bool     enabled = false;
   uint8_t  kind = CK_TEXT;
@@ -45,6 +58,9 @@ struct Settings {
   String   tz;                          // POSIX TZ string
   uint8_t  wiring = WIRING_SOLDERED;
   String   webSalt, webHash;            // the settings page's password; no hash = none yet (the first sign-in sets one)
+  BlinkType blinks[BLINK_TYPES] = {{2000, 500}, {500, 500}, {200, 800}};
+  Indication ind[IND_COUNT];            // all good, alarm, error (down): set by settingsDefaults
+  uint8_t  checkLed = 1;                // the top-right LED while a check runs: 0 = off, 1 = lit, 2-4 = blink type 1-3
   bool     tapOn = true;                // a tap sensor is fitted (taps.cpp)
   uint16_t tapMin = 1;                  // a knock counts as a tap from this many changes on DO (its strength), 1-500
   uint16_t quietMin = 60;               // 3 taps silence the devices failing now for this many minutes (1-1440)
@@ -73,7 +89,9 @@ void displayInit(uint8_t brightness, uint8_t wiring);
 void displaySetBrightness(uint8_t brightness);
 void displaySetRotation(int16_t degrees);         // 0, 90, 180 or -90; redraws what is shown
 int16_t rotationDegrees(long degrees);             // any angle -> the nearest of 0, 90, 180, -90
-void displayShow(const uint8_t frame[8]);          // row 0 = top, bit 7 = left column
+void displayShow(const uint8_t frame[8]);          // row 0 = top, bit 7 = left column; steady, no check LED
+void displayBlink(const uint8_t on[8], const uint8_t off[8], uint16_t onMs, uint16_t offMs);   // alternate (0 ms = steady)
+void displayCheckLed(uint8_t mode, uint16_t onMs, uint16_t offMs);   // top-right LED over it: 0 = no, 1 = lit, 2 = blinking
 void displayGlyph(char c);                         // one digit in the middle, with the top-right LED lit
 void displayAll(bool on);                          // every LED on or off
 void displayTest();                                // light the matrix in four steps (about 8 s), then restore it
@@ -89,6 +107,14 @@ const char* statusName(Status s);
 void runCheck();                       // ask every monitored device now and show the result
 void requestCheck();                   // run a check at the next turn of the main loop
 void refreshOverall();                 // work out overallStatus again from the last results and the silence
+void previewIndication(const Indication& ind, const BlinkType& bt);   // show it on the display for 8 s
+
+// HTTPS connections (quiettls.h, monitor.cpp): interrupts kept quiet while BearSSL sets one up.
+void     tlsQuiet(bool on);            // nests: the display timer and the tap sensor pause until every "on" is undone
+void     tlsNoteStack(uint32_t used);  // BearSSL stack used by a connection
+uint32_t tlsStackPeak();               // the most since start-up (of 6200 bytes)
+void     displayQuiet(bool on);        // stop (or restart) the display timer; the module keeps its image
+void     tapQuiet(bool on);            // stop (or restart) listening to the tap sensor
 
 // ---------------------------------------------------------------- updates (updater.cpp)
 void   timeSetup();                    // NTP + time zone, for the scheduled update
@@ -110,6 +136,7 @@ enum PortalReason : uint8_t {
 void portalRun(PortalReason why);      // the setup hotspot; never returns
 void webBegin(bool setupHotspot);      // serve the page (it always asks for the page's password)
 void webPoll();                        // call often
+void webSessionsClear();               // sign everyone out (factory reset)
 
 // ---------------------------------------------------------------- buttons (button.cpp)
 uint8_t rstBegin();                    // first thing at start-up: RST presses in a row that led here (0 = none)
@@ -128,9 +155,11 @@ void    tapPoll();                     // call often: acts on a finished run of 
 String  tapPinsText();                 // where the sensor goes for the wiring in use
 uint8_t tapLastCount();                // the last run of taps (0 = none since start-up)
 enum TapVerdict : uint8_t { TAP_COUNTED, TAP_WEAK, TAP_SOON };
-struct TapBurst { uint16_t edges; uint16_t ms; uint8_t verdict; uint32_t at; };   // one knock: changes on DO, length, millis() at its end
+struct TapBurst { uint16_t edges; uint16_t ms; uint8_t verdict; uint32_t at; uint32_t seq; };   // one knock: changes on DO, length, millis() at its end, its number
 uint8_t tapRecent(TapBurst out[], uint8_t max);   // the last knocks, newest first (up to 8)
 extern bool tapLog;                    // print every knock on the serial port
+void    tapCalibrate(bool on);         // while on (at most 2 min), knocks are only measured: taps do nothing
+bool    tapCalibrating();
 uint32_t tapLastAgoSec();
 String  errorsText();                  // "2 errs   1- Name   2- Name   end"
 void    showErrors();                  // scroll that once

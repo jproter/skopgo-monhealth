@@ -18,6 +18,7 @@ enum Menu : uint8_t {
   A_FACTORY, A_WEBPASS,
   M_TAPS, A_QUIET_MIN, A_TAP_MIN,
   M_VERSIONS, A_VER_YES,
+  A_BLINK, A_CHECKLED,
 };
 
 static Menu menu = M_MAIN;
@@ -72,6 +73,16 @@ static bool parseInt(String v, long lo, long hi, long& out) {
   return out >= lo && out <= hi;
 }
 
+static String secs(uint16_t ms) { return String(ms / 1000.0, 1); }
+
+static String blinkText(uint8_t i) { return secs(cfg.blinks[i].onMs) + " s on / " + secs(cfg.blinks[i].offMs) + " s off"; }
+
+static String checkLedText() {
+  if (cfg.checkLed == 0) return "off";
+  if (cfg.checkLed == 1) return "lit";
+  return "blink type " + String(cfg.checkLed - 1);
+}
+
 static void item(int n, const String& text) { Serial.printf(" %2d  %s\n", n, text.c_str()); }
 
 static void listDevices() {
@@ -116,6 +127,9 @@ static String lastTapLine() {
 static void printStatus() {
   Serial.printf("  Firmware   %s\n", FW_VERSION);
   Serial.printf("  Mode       %s\n", consoleInPortal ? "setup hotspot open" : "monitoring");
+  uint32_t up = millis() / 60000;
+  Serial.printf("  Running    %lu h %lu min (last restart: %s)\n", (unsigned long)(up / 60), (unsigned long)(up % 60), ESP.getResetReason().c_str());
+  Serial.printf("  HTTPS      BearSSL stack peak %lu of 6200 bytes, free memory %u bytes\n", (unsigned long)tlsStackPeak(), ESP.getFreeHeap());
   Serial.printf("  Wiring     %s\n", wiringName(cfg.wiring));
   Serial.printf("  Page       password %s\n", cfg.webHash.length() ? "set" : "not set yet (the next sign-in sets one)");
   Serial.printf("  Wi-Fi      %s\n", wifiLine().c_str());
@@ -293,6 +307,9 @@ static void draw() {
       item(4, String("Wiring: ") + wiringName(cfg.wiring));
       item(5, "Display test");
       item(6, "Glitch hunt: normal, sending stopped, radio off (about 1 min, then restarts)");
+      item(7, "Blink types: 1 = " + blinkText(0) + ", 2 = " + blinkText(1) + ", 3 = " + blinkText(2));
+      item(8, "Top-right LED while checking: " + checkLedText());
+      item(9, "Status images: back to the defaults (they're drawn on the settings page, Display)");
       item(0, "Back");
       Serial.print(F("Choose: "));
       break;
@@ -315,6 +332,20 @@ static void draw() {
 
     case A_BRIGHT:
       Serial.print(F("Brightness 0 to 15: "));
+      break;
+
+    case A_BLINK:
+      Serial.print(F("Blink type, seconds on, seconds off, e.g. 1 2.0 0.5 (0.1 to 10 s; Enter = back): "));
+      break;
+
+    case A_CHECKLED:
+      Serial.println(F(" The top-right LED while a check runs"));
+      item(1, "Off");
+      item(2, "Lit");
+      item(3, "Blink type 1 (" + blinkText(0) + ")");
+      item(4, "Blink type 2 (" + blinkText(1) + ")");
+      item(5, "Blink type 3 (" + blinkText(2) + ")");
+      Serial.print(F("Choose (Enter = keep it): "));
       break;
 
     case A_EVERY:
@@ -625,7 +656,40 @@ static void handle(String in) {
       if (num && n == 4) { go(A_WIRING); return; }
       if (num && n == 5) { displayTest(); draw(); return; }
       if (num && n == 6) { glitchHunt(); return; }
+      if (num && n == 7) { go(A_BLINK); return; }
+      if (num && n == 8) { go(A_CHECKLED); return; }
+      if (num && n == 9) {
+        for (uint8_t k = 0; k < IND_COUNT; k++) indicationDefault(k, cfg.ind[k]);
+        save();
+        draw();
+        return;
+      }
       bad(); return;
+
+    case A_BLINK: {
+      if (t.isEmpty()) { go(M_DISPLAY); return; }
+      int a = t.indexOf(' '), b = t.indexOf(' ', a + 1);
+      long type = a > 0 ? t.substring(0, a).toInt() : 0;
+      long on = b > a ? lround(t.substring(a + 1, b).toFloat() * 1000) : 0, off = b > a ? lround(t.substring(b + 1).toFloat() * 1000) : 0;
+      if (type < 1 || type > BLINK_TYPES || on < 100 || on > 10000 || off < 100 || off > 10000) {
+        Serial.println(F("  Like this: 2 0.5 0.5 (type 1 to 3, then 0.1 to 10 s on and off)."));
+        draw();
+        return;
+      }
+      cfg.blinks[type - 1].onMs = on;
+      cfg.blinks[type - 1].offMs = off;
+      save();
+      go(M_DISPLAY);
+      return;
+    }
+
+    case A_CHECKLED:
+      if (t.isEmpty()) { go(M_DISPLAY); return; }
+      if (!parseInt(t, 1, 2 + BLINK_TYPES, n)) { Serial.println(F("  1 to 5.")); draw(); return; }
+      cfg.checkLed = n - 1;
+      save();
+      go(M_DISPLAY);
+      return;
 
     case A_ROT: {
       static const int16_t ROT[] = {0, 90, 180, -90};

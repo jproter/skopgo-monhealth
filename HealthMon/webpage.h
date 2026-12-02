@@ -61,6 +61,19 @@ nav a:hover{background:var(--soft);color:var(--text)}
 nav a.on{background:var(--accentSoft);color:var(--accent)}
 .foot{margin-top:auto;padding:14px 8px 0;border-top:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;font-size:12.5px;color:var(--muted)}
 .link{background:none;border:0;color:var(--accent);font:inherit;font-weight:650;cursor:pointer;padding:4px}
+.btypes{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}@media(max-width:700px){.btypes{grid-template-columns:1fr}}
+.btp{border:1px solid var(--line);border-radius:12px;padding:12px 14px}.btp b{display:block;margin-bottom:8px}
+.btp .row{display:flex;gap:8px;align-items:center;font-size:13px;color:var(--muted)}.btp .row+.row{margin-top:6px}.btp .row span:first-child{width:30px}.btp input{width:80px;padding:7px 9px}
+.ind{border:1px solid var(--line);border-radius:12px;padding:14px 16px}.ind+.ind{margin-top:12px}
+.ihead{display:flex;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:12px}.ihead .sp{flex:1}.ihead b{font-size:15px}
+.ck{display:inline-flex;align-items:center;gap:6px;font-size:14px;font-weight:600;cursor:pointer}.ck input{accent-color:var(--accent);width:16px;height:16px}
+.ihead select{width:auto;padding:6px 10px}.btn.sm{padding:6px 11px;font-size:13px}
+.mats{display:flex;gap:22px;flex-wrap:wrap}
+.mx{display:grid;grid-template-columns:repeat(8,24px);gap:6px;padding:12px;background:#0d0d10;border-radius:12px;width:max-content;user-select:none;-webkit-user-select:none;touch-action:none}
+.mx i{width:24px;height:24px;border-radius:50%;background:#3b1416;cursor:pointer}
+.mx i.on{background:#ff3b30;box-shadow:0 0 9px rgba(255,59,48,.8)}
+.mx i.rs{outline:1.5px dashed #8a8f99;outline-offset:2px}
+.mt{margin-top:4px;font-size:12.5px;color:var(--muted)}
 main{flex:1;min-width:0;padding:34px 38px 64px}
 .wrap{max-width:980px}
 .ph{margin-bottom:22px}.ph p{margin-top:4px}
@@ -85,6 +98,11 @@ nav a{flex:none;margin:0;padding:8px 12px;font-size:14px}
 .stat .k{font-size:12.5px;color:var(--muted);font-weight:600}.stat .v{font-size:16px;font-weight:650;margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 @media(max-width:900px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}}
 .list{border:1px solid var(--line);border-radius:12px;overflow:hidden}
+.srow{display:flex;align-items:center;gap:10px;max-width:560px}.srow input[type=range]{flex:1;accent-color:var(--accent)}.srow input[type=number]{width:84px}
+.cal{border:1px solid var(--accent);background:var(--accentSoft);border-radius:12px;padding:14px 16px;margin-top:12px;max-width:560px}
+.cal .st{font-size:12px;font-weight:700;color:var(--accent);text-transform:uppercase;letter-spacing:.04em}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px;min-height:26px}
+.chip{padding:3px 10px;border-radius:99px;background:var(--card);border:1px solid var(--line);font-size:12.5px;font-weight:650}
 .knocks{display:grid;gap:7px;border:1px solid var(--line);border-radius:12px;padding:12px 14px}
 .kn{display:grid;grid-template-columns:minmax(0,1fr) 210px;gap:12px;align-items:center;font-size:12.5px;color:var(--muted)}
 .kb{position:relative;height:10px;border-radius:5px;background:var(--soft)}
@@ -279,9 +297,19 @@ dialog::backdrop{background:rgba(10,15,30,.5)}
     <div class="grid">
      <div class="field"><label class="lbl" for="dBright">Brightness</label><div class="rrow"><input type="range" id="dBright" min="0" max="15"><output id="dBrightV"></output></div></div>
      <div class="field"><span class="lbl">Image rotation</span><div class="seg" id="dRot"><button type="button" data-v="0">0°</button><button type="button" data-v="90">90° clockwise</button><button type="button" data-v="180">180°</button><button type="button" data-v="-90">90° counter-clockwise</button></div><p class="hint">Turns everything shown, measured from the image as built. Shows at once.</p></div>
-     <div class="field" style="max-width:260px"><label class="lbl" for="dEvery">Check every (seconds)</label><input type="number" id="dEvery" min="5" max="3600"></div>
+     <div class="grid g2" style="max-width:560px">
+      <div class="field"><label class="lbl" for="dEvery">Check every (seconds)</label><input type="number" id="dEvery" min="5" max="3600"></div>
+      <div class="field"><label class="lbl" for="dCheckLed">Top-right LED while checking</label><select id="dCheckLed"><option value="0">Off</option><option value="1">Lit</option><option value="2">Blink type 1</option><option value="3">Blink type 2</option><option value="4">Blink type 3</option></select></div>
+     </div>
     </div>
     <div class="actions"><button class="btn primary" id="bDisp">Save display</button></div>
+   </div>
+   <div class="card">
+    <div class="head"><div><h2>Status images</h2><p class="muted small">What the display shows for each result. Click an LED to switch it, or drag across several. With <b>Blink</b> on, the display alternates between the ON and OFF images, at the speed of the chosen blink type. The images are drawn as you see them, with the image rotation above. Dashed LEDs also light by themselves: top-right while a check runs, bottom-right while errors are silenced.</p></div></div>
+    <span class="lbl">Blink types</span>
+    <div class="btypes" id="bTypes"></div>
+    <div id="indList" style="margin-top:16px"></div>
+    <div class="actions"><button class="btn primary" id="bInd">Save images</button></div>
    </div>
    <div class="card">
     <div class="head"><div><h2>Display test</h2><p class="muted small">Lights every LED at full brightness for 3 s (the chip's own test), then each row, each column, and every LED at the set brightness. About 8 s. If nothing lights, check the module's power (VCC on 5V, GND on G) and its CLK, CS and DIN pins.</p></div><button class="btn" id="bTest">Run test</button></div>
@@ -291,7 +319,16 @@ dialog::backdrop{background:rgba(10,15,30,.5)}
     <div class="grid">
      <div class="trow"><div><b>Tap sensor fitted</b><p class="muted small" id="tLast"></p></div><label class="switch"><input type="checkbox" id="tOn"><span></span></label></div>
      <div class="field"><span class="lbl">Knocks, live</span><div class="knocks" id="tKnocks"></div><p class="hint">Each knock the sensor felt, newest first: how many times it switched (its strength) and how long it rang. Green bars count as taps; the blue line is the minimum strength. Tap the box a few times, knock the table it stands on, then set the minimum between the two.</p></div>
-     <div class="field" style="max-width:260px"><label class="lbl" for="tStr">Minimum strength (changes)</label><input type="number" id="tStr" min="1" max="500"><p class="hint">Weaker knocks are ignored. 1 = every knock counts.</p></div>
+     <div class="field"><label class="lbl" for="tStrR">How hard a tap must be</label>
+      <div class="srow"><span class="muted small">Light</span><input type="range" id="tStrR" min="1" max="60"><span class="muted small">Hard</span><input type="number" id="tStr" min="1" max="500" title="Minimum strength (changes)"></div>
+      <p class="hint">A knock counts as a tap from this strength up (the blue line above); weaker ones are ignored. 1 = every knock counts. Not sure? <b>Calibrate</b> measures your taps and the bumps to ignore, and picks it for you.</p>
+      <div class="actions" style="margin-top:8px"><button type="button" class="btn" id="bCal">Calibrate…</button></div>
+      <div class="cal" id="calBox" hidden>
+       <div class="st" id="calStep"></div><b id="calT" style="display:block;margin-top:2px"></b><p class="small" id="calP" style="margin-top:4px"></p>
+       <div class="chips" id="calChips"></div>
+       <div class="actions" style="margin-top:12px"><button type="button" class="btn" id="calCancel">Cancel</button><button type="button" class="btn" id="calAgain" hidden>Start again</button><button type="button" class="btn primary" id="calNext"></button></div>
+      </div>
+     </div>
      <div class="guide" id="tapB"></div>
      <div class="field" style="max-width:260px"><label class="lbl" for="tMin">Silence for (minutes)</label><input type="number" id="tMin" min="1" max="1440"><p class="hint">3 taps hide the devices failing at that moment for this long. Another device failing still shows at once.</p></div>
      <div class="trow"><div><b>Show again when it gets worse</b><p class="muted small">A silenced device in alarm that goes down shows at once.</p></div><label class="switch"><input type="checkbox" id="tWorse"><span></span></label></div>
@@ -303,12 +340,12 @@ dialog::backdrop{background:rgba(10,15,30,.5)}
    <div class="card">
     <h2>What the display shows</h2>
     <div class="list wrap" style="margin-top:14px">
-     <div class="item"><div class="m"><div class="t">Smiley, steady</div></div><div class="d">Every monitored device is fine</div></div>
-     <div class="item"><div class="m"><div class="t">Bell with blinking rays</div></div><div class="d">A device is in alarm, none is down</div></div>
-     <div class="item"><div class="m"><div class="t">Flashing exclamation mark</div></div><div class="d">A device is down</div></div>
+     <div class="item"><div class="m"><div class="t">All good image</div><div class="s">Default: smiley, steady</div></div><div class="d">Every monitored device is fine</div></div>
+     <div class="item"><div class="m"><div class="t">Alarm image</div><div class="s">Default: bell with blinking rays</div></div><div class="d">A device is in alarm, none is down</div></div>
+     <div class="item"><div class="m"><div class="t">Error image</div><div class="s">Default: flashing exclamation mark</div></div><div class="d">A device is down</div></div>
      <div class="item"><div class="m"><div class="t">Wi-Fi symbol</div></div><div class="d">The setup hotspot is open</div></div>
      <div class="item"><div class="m"><div class="t">Down arrow</div></div><div class="d">Installing an update</div></div>
-     <div class="item"><div class="m"><div class="t">Top-right LED</div></div><div class="d">A check is running, or the 3 s start-up window</div></div>
+     <div class="item"><div class="m"><div class="t">Top-right LED</div></div><div class="d">A check is running (as set above), or the 3 s start-up window</div></div>
      <div class="item"><div class="m"><div class="t">Bottom-right LED</div></div><div class="d">Silenced errors are hidden (3 taps)</div></div>
     </div>
    </div>
@@ -401,12 +438,13 @@ function ask(t,p,okText,danger,word){return new Promise(res=>{const d=$('#dlg'),
 function over(t,p,ms,dim){$('#oT').textContent=t;$('#oP').textContent=p;$('#over').classList.toggle('dim',!!dim);$('#over').hidden=false;if(ms)setTimeout(()=>location.reload(),ms)}
 const vc=(a,b)=>{const p=x=>String(x).replace(/^v/,'').split('.').map(Number),A=p(a),B=p(b);for(let i=0;i<3;i++){const x=A[i]||0,y=B[i]||0;if(x!==y)return x<y?-1:1}return 0};
 
-// The page dims while the board updates. It restarts on success (its sign-ins are lost: 401), or reports why not.
-async function updating(title,text,seq0){over(title,text,0,1);const t0=Date.now();
+// The page dims while the board updates. It restarts on success (a new version, or a shorter uptime), or reports why not.
+async function updating(title,text,seq0){over(title,text,0,1);const t0=Date.now(),fw0=S.fw,up0=S.uptime;
  while(Date.now()-t0<300000){await new Promise(r=>setTimeout(r,3000));let r,j;
   try{r=await fetch('/api/state',{headers:{'X-HM':'1'},cache:'no-store'})}catch(e){continue}
   if(r.status===401){location.reload();return}
   try{j=await r.json()}catch(e){continue}
+  if(j.ok&&(j.fw!==fw0||j.uptime<up0)){location.reload();return}
   if(j.ok&&j.updates.seq!==seq0){$('#over').hidden=true;S=j;common();FILL[cur]();toast(j.updates.last,!/^Up to date/.test(j.updates.last));return}}
  location.reload()}
 
@@ -439,7 +477,31 @@ function guide(){const ap=(S&&S.ap.ssid)||INFO.ap||'HealthMon-…',wired=(S?S.wi
 
 function tLine(t){$('#tLast').textContent=!t.on?'Off: taps do nothing.':t.last?'Last: '+t.last+(t.last==1?' tap, ':' taps, ')+ago(t.ago)+'.':'No taps since the board started.'}
 let LIVE=null;
-async function live(){try{LIVE=await api('/api/taps-live');tLine(LIVE);knocks()}catch(e){}}
+async function live(){try{LIVE=await api('/api/taps-live');tLine(LIVE);knocks();calSee()}catch(e){}}
+
+// ---- calibration: measure a few taps, then the bumps to ignore, and suggest the minimum strength between them
+let CAL=null,calTimer=null;
+const newest=()=>LIVE&&LIVE.knocks.length?LIVE.knocks[0].n:-1;
+async function calStart(){if(!LIVE||!LIVE.on)return toast('Switch the tap sensor on (and save) first.',1);
+ await api('/api/tap-calibrate',{on:1});CAL={step:1,last:newest(),taps:[],bumps:[],th:0};$('#calBox').hidden=false;$('#bCal').hidden=true;
+ clearInterval(calTimer);calTimer=setInterval(live,400);calDraw()}
+async function calStop(){clearInterval(calTimer);calTimer=null;CAL=null;$('#calBox').hidden=true;$('#bCal').hidden=false;try{await api('/api/tap-calibrate',{on:0})}catch(e){}}
+function calSee(){if(!CAL||CAL.step>2||!LIVE)return;const fresh=LIVE.knocks.filter(k=>k.n>CAL.last).reverse();if(!fresh.length)return;
+ CAL.last=fresh[fresh.length-1].n;fresh.forEach(k=>(CAL.step==1?CAL.taps:CAL.bumps).push(k.e));calDraw()}
+function calDraw(){const c=CAL,chips=a=>a.map(e=>`<span class="chip">${e}</span>`).join('');$('#calAgain').hidden=c.step!=3;
+ if(c.step==1){$('#calStep').textContent='Step 1 of 2';$('#calT').textContent='Tap the box 3 times, the way you will use it.';
+  $('#calP').textContent=c.taps.length?c.taps.length+(c.taps.length==1?' tap':' taps')+' felt, strength:':'Waiting for taps… They do nothing while calibrating.';
+  $('#calChips').innerHTML=chips(c.taps);$('#calNext').textContent='Next';$('#calNext').disabled=c.taps.length<3}
+ else if(c.step==2){$('#calStep').textContent='Step 2 of 2';$('#calT').textContent='Now what should NOT count as a tap.';
+  $('#calP').textContent='Knock the table it stands on, put a cup down next to it, close a drawer nearby… Then press Done. '+(c.bumps.length?c.bumps.length+' felt, strength:':'Nothing felt yet: that is fine too.');
+  $('#calChips').innerHTML=chips(c.bumps);$('#calNext').textContent='Done';$('#calNext').disabled=false}
+ else{const tMin=Math.min(...c.taps),tMax=Math.max(...c.taps),bMax=c.bumps.length?Math.max(...c.bumps):0;$('#calStep').textContent='Result';
+  if(bMax<tMin){c.th=Math.floor((tMin+bMax)/2)+1;$('#calT').textContent='Suggested minimum strength: '+c.th;
+   $('#calP').textContent='Your taps: '+tMin+(tMax>tMin?' to '+tMax:'')+'. '+(c.bumps.length?'Bumps: up to '+bMax+'.':'No bumps felt.')+' '+c.th+' sits between them, so taps count and bumps don\'t.'}
+  else{c.th=tMin;$('#calT').textContent='Bumps were as strong as taps';
+   $('#calP').textContent='Bumps reached '+bMax+', your weakest tap was '+tMin+'. With '+c.th+' your taps count, but so would those bumps. Turn the module\'s trimmer a little towards less sensitive, or tap harder, and start again.'}
+  $('#calChips').innerHTML='';$('#calNext').textContent='Use '+c.th+' and save';$('#calNext').disabled=false}}
+function strSet(v){v=Math.max(1,Math.min(500,Math.round(+v)||1));$('#tStr').value=v;const r=$('#tStrR');r.max=Math.max(60,v);r.value=v;knocks()}
 function knocks(){if(!LIVE)return;const k=LIVE.knocks,th=Math.max(1,+$('#tStr').value||LIVE.strength),max=Math.max(10,th*2,...k.map(x=>x.e));
  $('#tKnocks').innerHTML=!LIVE.on?'<div class="muted small">The tap sensor is off.</div>':k.length?k.map(x=>`<div class="kn"><div class="kb"><i class="${x.e>=th&&x.v!=2?'ok':''}" style="width:${Math.max(2,x.e/max*100)}%"></i><b style="left:${th/max*100}%"></b></div><span>${x.e} change${x.e==1?'':'s'} · ${x.ms} ms · ${ago(x.ago)}${x.v==2?' · too soon after a tap':''}</span></div>`).join(''):'<div class="muted small">No knocks yet. Tap the box.</div>'}
 
@@ -459,7 +521,7 @@ function go(p){if(!PAGES.includes(p))p='status';cur=p;
  PAGES.forEach(x=>$('#p-'+x).hidden=x!==p);$$('nav a').forEach(a=>a.classList.toggle('on',a.dataset.p===p));
  if(location.hash!=='#'+p)history.replaceState(null,'','#'+p);window.scrollTo(0,0);
  clearInterval(poll);if(p==='status')poll=setInterval(()=>load().catch(()=>{}),5000);
- if(p==='display'){live();poll=setInterval(live,1000)}
+ if(CAL)calStop();if(p==='display'){live();poll=setInterval(live,1000)}
  if(S){common();FILL[p]()}load(true).catch(()=>{})}
 async function load(fill){S=await api('/api/state');common();if(cur==='status')FILL.status();else if(fill)FILL[cur]();}
 
@@ -487,13 +549,14 @@ network(){const w=S.wifi;$('#wNow').textContent=w.connected?'Connected to '+w.ss
  $('#wPassHint').textContent=w.hasPass?'For a different network, type its password (empty = open network).':'Empty = open network.';
  $('#aSsid').value=S.ap.ssid;$('#aPass').value='';$('#nets').hidden=true},
 display(){$('#dBright').value=S.display.bright;$('#dBrightV').textContent=S.display.bright;setSeg(S.display.rotation);$('#dEvery').value=S.every;
- const t=S.taps;$('#tOn').checked=t.on;$('#tStr').value=t.strength;knocks();$('#tMin').value=t.min;$('#tWorse').checked=t.worse;$('#tRecover').checked=t.recover;$('#tKeep').checked=t.keep;
+ $('#dCheckLed').value=S.display.checkLed;indFill();
+ const t=S.taps;$('#tOn').checked=t.on;strSet(t.strength);$('#tMin').value=t.min;$('#tWorse').checked=t.worse;$('#tRecover').checked=t.recover;$('#tKeep').checked=t.keep;
  $('#tPins').textContent='A vibration switch module (spring sensor, VCC AO DO GND) on 3.3 V: '+t.pins+'. Set its trimmer once, as sensitive as it goes without its DO LED flickering at rest; the minimum strength below does the rest.';tapGuide(t.min)},
 updates(){const u=S.updates;$('#uFw').textContent=S.fw;$('#uLast').textContent='Last check: '+u.last;$('#uAuto').checked=u.auto;
  $('#uHour').innerHTML=[...Array(24)].map((_,h)=>`<option value="${h}"${h==u.hour?' selected':''}>${String(h).padStart(2,'0')}:00</option>`).join('');
  $('#uTz').innerHTML=S.tzs.map(t=>`<option value="${H(t.posix)}"${t.posix===u.tz?' selected':''}>${H(t.label)}</option>`).join('')},
 access(){['#pCur','#pNew','#pAgain'].forEach(s=>$(s).value='')},
-system(){const kv=[['Firmware',S.fw],['Board ID',S.tag],['Mode',S.mode==='hotspot'?'Setup hotspot':'Monitoring'],['Running for',upFor(S.uptime)],['Free memory',Math.round(S.heap/1024)+' KB'],['Local time',S.time],['Wi-Fi',S.wifi.connected?S.wifi.ssid+' ('+S.wifi.ip+')':'Not connected'],['Hotspot',S.ap.ssid]];
+system(){const kv=[['Firmware',S.fw],['Board ID',S.tag],['Mode',S.mode==='hotspot'?'Setup hotspot':'Monitoring'],['Running for',upFor(S.uptime)],['Last restart',S.reset],['HTTPS stack peak',S.tlsPeak?S.tlsPeak+' of 6200 bytes':'No HTTPS yet'],['Free memory',Math.round(S.heap/1024)+' KB'],['Local time',S.time],['Wi-Fi',S.wifi.connected?S.wifi.ssid+' ('+S.wifi.ip+')':'Not connected'],['Hotspot',S.ap.ssid]];
  $('#sysKv').innerHTML=kv.map(([k,v])=>`<div><span>${k}</span><span>${H(v)}</span></div>`).join('');$('#sWiring').value=S.wiring;guide()}};
 
 function devRow(d){const e=document.createElement('div');e.className='dev';
@@ -505,6 +568,43 @@ function devRow(d){const e=document.createElement('div');e.className='dev';
  e.querySelector('[data-del]').onclick=()=>{e.remove();devCount()};return e}
 function devCount(){const n=$$('#devList .dev').length;$('#devCount').textContent=n+' of 10';$('#bAdd').disabled=n>=10;
  if(!n)$('#devList').innerHTML='<div class="empty">No devices. Add one to start monitoring.</div>';else{const em=$('#devList .empty');if(em)em.remove()}}
+// ---- status images: a working copy, saved with "Save images"
+const IND_NAMES=['All good','Alarm','Error (down)'];
+let IND=[],PAINT=null;
+const fromHex=h=>[...Array(8)].map((_,r)=>parseInt(h.substr(r*2,2),16)||0);
+const toHex=a=>a.map(b=>(b&255).toString(16).padStart(2,'0')).join('');
+const indCopy=d=>({blink:d.blink,type:d.type,on:fromHex(d.on),off:fromHex(d.off)});
+// The frame pixel shown at (r, c) once the image is rotated, as the board does it.
+function src(r,c){const q={'0':0,'90':1,'180':2,'-90':3}[String(S.display.rotation)]||0;return q==1?[7-c,r]:q==2?[7-r,7-c]:q==3?[c,7-r]:[r,c]}
+function mx(k,half){let h='';for(let r=0;r<8;r++)for(let c=0;c<8;c++){const[sr,sc]=src(r,c),lit=IND[k][half][sr]>>(7-sc)&1,
+  t=sr==0&&sc==7?'Also lights while a check runs':sr==7&&sc==7?'Also lights while errors are silenced':'';
+  h+=`<i data-h="${half}" data-r="${sr}" data-c="${sc}" class="${lit?'on':''}${t?' rs':''}"${t?` title="${t}"`:''}></i>`}
+ return`<div class="mx" data-k="${k}">${h}</div>`}
+function indPanels(){$('#indList').innerHTML=IND.map((d,k)=>`<div class="ind" data-k="${k}">
+<div class="ihead"><b>${IND_NAMES[k]}</b><label class="ck"><input type="checkbox" data-blink${d.blink?' checked':''}>Blink</label>
+<select data-type${d.blink?'':' hidden'}>${[0,1,2].map(t=>`<option value="${t}"${d.type==t?' selected':''}>Blink type ${t+1}</option>`).join('')}</select>
+<span class="sp"></span><button type="button" class="btn sm" data-try>Try on display</button><button type="button" class="btn sm" data-def>Default</button></div>
+<div class="mats"><div><span class="lbl">ON</span>${mx(k,'on')}<div class="mt"><button type="button" class="link" data-clear="on">Clear</button> · <button type="button" class="link" data-fill="on">All on</button></div></div>
+${d.blink?`<div><span class="lbl">OFF</span>${mx(k,'off')}<div class="mt"><button type="button" class="link" data-clear="off">Clear</button> · <button type="button" class="link" data-copy>Copy ON</button></div></div>`:''}</div></div>`).join('')}
+function btFill(){$('#bTypes').innerHTML=S.display.blinks.map((b,i)=>`<div class="btp"><b>Type ${i+1}</b><div class="row"><span>ON</span><input type="number" id="bt${i}on" min="0.1" max="10" step="0.1" value="${(b[0]/1000).toFixed(1)}"><span>s</span></div><div class="row"><span>OFF</span><input type="number" id="bt${i}off" min="0.1" max="10" step="0.1" value="${(b[1]/1000).toFixed(1)}"><span>s</span></div></div>`).join('')}
+function indFill(){IND=S.display.ind.map(indCopy);btFill();indPanels()}
+function btMs(i,half){const v=Math.round(+$('#bt'+i+half).value*1000);return v>=100&&v<=10000?v:0}
+function setLed(el,on){const k=+el.parentNode.dataset.k,f=IND[k][el.dataset.h],r=+el.dataset.r,b=0x80>>+el.dataset.c;
+ f[r]=on?f[r]|b:f[r]&~b;$$(`#indList .mx[data-k="${k}"] i[data-h="${el.dataset.h}"][data-r="${r}"][data-c="${el.dataset.c}"]`).forEach(x=>x.classList.toggle('on',on))}
+$('#indList').addEventListener('pointerdown',e=>{const el=e.target.closest('.mx i');if(!el)return;e.preventDefault();PAINT=!el.classList.contains('on');setLed(el,PAINT)});
+$('#indList').addEventListener('pointerover',e=>{const el=e.target.closest('.mx i');if(el&&PAINT!==null&&e.buttons)setLed(el,PAINT)});
+$('#indList').addEventListener('pointermove',e=>{if(PAINT===null||e.pointerType==='mouse')return;const el=document.elementFromPoint(e.clientX,e.clientY);if(el&&el.matches('.mx i'))setLed(el,PAINT)});
+document.addEventListener('pointerup',()=>PAINT=null);
+$('#indList').addEventListener('change',e=>{const p=e.target.closest('.ind');if(!p)return;const d=IND[+p.dataset.k];
+ if(e.target.matches('[data-blink]')){d.blink=e.target.checked;indPanels()}else if(e.target.matches('[data-type]'))d.type=+e.target.value});
+$('#indList').addEventListener('click',e=>{const p=e.target.closest('.ind'),t=e.target;if(!p)return;const k=+p.dataset.k,d=IND[k];
+ if(t.dataset.clear){d[t.dataset.clear]=Array(8).fill(0);indPanels()}
+ else if(t.dataset.fill){d[t.dataset.fill]=Array(8).fill(255);indPanels()}
+ else if(t.matches('[data-copy]')){d.off=d.on.slice();indPanels()}
+ else if(t.matches('[data-def]')){IND[k]=indCopy(S.display.indDefault[k]);indPanels()}
+ else if(t.matches('[data-try]')){const on=btMs(d.type,'on'),off=btMs(d.type,'off');if(d.blink&&(!on||!off))return toast('Blink type '+(d.type+1)+': 0.1 to 10 s on and off.',1);
+  busy(t,async()=>{const r=await api('/api/ind-preview',{blink:d.blink?1:0,type:d.type,on:toHex(d.on),off:toHex(d.off),bon:on||100,boff:off||100});toast(r.message)})}});
+
 function setSeg(v){$$('#dRot button').forEach(b=>b.classList.toggle('on',b.dataset.v==String(v)))}
 
 $$('[data-eye]').forEach(b=>b.onclick=()=>{const i=b.previousElementSibling;i.type=i.type==='password'?'text':'password'});
@@ -536,9 +636,19 @@ $('#bAp').onclick=e=>{const p=$('#aPass').value;if(p&&(p.length<8||p.length>63))
 
 $('#dBright').oninput=e=>$('#dBrightV').textContent=e.target.value;
 $$('#dRot button').forEach(b=>b.onclick=()=>setSeg(b.dataset.v));
-$('#bDisp').onclick=e=>{const r=$('#dRot .on');busy(e.currentTarget,async()=>{const x=await api('/api/display',{bright:$('#dBright').value,rotation:r?r.dataset.v:0,every:$('#dEvery').value});toast(x.message);await load(true)})};
+$('#bInd').onclick=e=>{const d={};for(let i=0;i<3;i++){const on=btMs(i,'on'),off=btMs(i,'off');if(!on||!off)return toast('Blink type '+(i+1)+': 0.1 to 10 s on and off.',1);d['b'+i+'on']=on;d['b'+i+'off']=off}
+ IND.forEach((x,k)=>{d['s'+k+'_blink']=x.blink?1:0;d['s'+k+'_type']=x.type;d['s'+k+'_on']=toHex(x.on);d['s'+k+'_off']=toHex(x.off)});
+ busy(e.currentTarget,async()=>{const r=await api('/api/indications',d);toast(r.message);await load(true)})};
+$('#bDisp').onclick=e=>{const r=$('#dRot .on');busy(e.currentTarget,async()=>{const x=await api('/api/display',{bright:$('#dBright').value,rotation:r?r.dataset.v:0,every:$('#dEvery').value,checkled:$('#dCheckLed').value});toast(x.message);await load(true)})};
 
-$('#tStr').oninput=knocks;
+$('#tStr').oninput=()=>{const v=+$('#tStr').value;if(v>=1){const r=$('#tStrR');r.max=Math.max(60,v);r.value=v}knocks()};
+$('#tStrR').oninput=e=>strSet(e.target.value);
+$('#bCal').onclick=()=>calStart().catch(e=>toast(e.message,1));
+$('#calCancel').onclick=()=>calStop();
+$('#calAgain').onclick=()=>{calStop().then(calStart)};
+$('#calNext').onclick=async()=>{if(!CAL)return;
+ if(CAL.step<3){CAL.step++;if(CAL.step==2)await api('/api/tap-calibrate',{on:1}).catch(()=>{});calDraw();if(CAL.step==3){clearInterval(calTimer);calTimer=null;api('/api/tap-calibrate',{on:0}).catch(()=>{})}return}
+ strSet(CAL.th);calStop();$('#bTaps').click()};
 $('#bTaps').onclick=e=>{const m=+$('#tMin').value,st=+$('#tStr').value;if(!(m>=1&&m<=1440))return toast('Silence for 1 to 1440 minutes.',1);if(!(st>=1&&st<=500))return toast('Minimum strength: 1 to 500.',1);
  busy(e.currentTarget,async()=>{const r=await api('/api/taps',{on:$('#tOn').checked?1:0,strength:st,min:m,worse:$('#tWorse').checked?1:0,recover:$('#tRecover').checked?1:0,keep:$('#tKeep').checked?1:0});toast(r.message);await load(true)})};
 $('#bErrs').onclick=e=>busy(e.currentTarget,async()=>{await api('/api/show-errors',{});toast('Scrolling the error list on the display')});
