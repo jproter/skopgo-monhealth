@@ -1,6 +1,7 @@
 // The settings page: one HTML file (styles and script inside) that talks to the JSON API in portal.cpp.
 #pragma once
 #include <Arduino.h>
+#include "version.h"
 
 static const char PAGE_HTML[] PROGMEM = R"HTML(<!DOCTYPE html>
 <html lang="en">
@@ -420,6 +421,7 @@ const $=s=>document.querySelector(s),$$=s=>[...document.querySelectorAll(s)];
 const H=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const icon=n=>`<svg class="i"><use href="#i-${n}"/></svg>`;
 const PAGES=['status','devices','network','display','updates','access','system'];
+const PAGE_FW=')HTML" FW_VERSION R"HTML(';
 let S=null,INFO={},cur='status',poll=null,tt=null;
 
 async function api(path,data){
@@ -449,10 +451,10 @@ async function updating(title,text,seq0){over(title,text,0,1);const t0=Date.now(
  location.reload()}
 
 let VERS=null;
-function versList(){const l=$('#uList'),rs=VERS.releases,cur0=S.fw,newer=rs.filter(r=>vc(r.tag,cur0)>0),older=rs.filter(r=>vc(r.tag,cur0)<0),inst=rs.find(r=>!vc(r.tag,cur0));
- $('#uSum').innerHTML=newer.length?'<b>'+newer.length+(newer.length==1?' newer version: ':' newer versions: ')+newer.map(r=>H(r.tag)).join(', ')+'</b>. Pick one to install.':'<b>You have the latest version ('+H(cur0)+').</b> To go back, pick an older one.';
+function versList(){const l=$('#uList'),rs=VERS.releases,cur0=S.fw,newer=rs.filter(r=>vc(r.tag,cur0)>0),older=rs.filter(r=>vc(r.tag,cur0)<0),inst=rs.find(r=>!vc(r.tag,cur0))||{tag:'v'+cur0,date:'',bin:false,pre:false,local:true};
+ $('#uSum').innerHTML=newer.length?'<b>'+newer.length+(newer.length==1?' newer version: ':' newer versions: ')+newer.map(r=>H(r.tag)).join(', ')+'</b>. Pick one to install.':(inst.local&&rs.length&&vc(cur0,rs[0].tag)>0?'<b>Installed '+H(cur0)+' is newer than the latest release ('+H(rs[0].tag)+')</b>: it was installed by USB or from a file. To go back, pick an older one.':'<b>You have the latest version ('+H(cur0)+').</b> To go back, pick an older one.');
  const row=r=>{const c=vc(r.tag,cur0),off=!c||!r.bin,pill=!c?'<span class="pill ok">Installed</span>':c>0?'<span class="pill ok">Newer</span>':'<span class="pill">Older</span>';
-  return`<label class="item ver${off?' off':''}"><input type="radio" name="ver" value="${H(r.tag)}"${off?' disabled':''}><div class="m"><div class="t">${H(r.tag)} ${pill}${r.pre?' <span class="pill alarm">Pre-release</span>':''}</div><div class="s">${r.date?H(r.date)+' · ':''}<a href="https://github.com/${S.updates.repo}/releases/tag/${encodeURIComponent(r.tag)}" target="_blank" rel="noopener">Release notes</a>${r.bin?'':' · no HealthMon.bin'}</div></div></label>`};
+  return`<label class="item ver${off?' off':''}"><input type="radio" name="ver" value="${H(r.tag)}"${off?' disabled':''}><div class="m"><div class="t">${H(r.tag)} ${pill}${r.pre?' <span class="pill alarm">Pre-release</span>':''}</div><div class="s">${r.date?H(r.date)+' · ':''}${r.local?'Not a published release':`<a href="https://github.com/${S.updates.repo}/releases/tag/${encodeURIComponent(r.tag)}" target="_blank" rel="noopener">Release notes</a>${r.bin?'':' · no HealthMon.bin'}`}</div></div></label>`};
  l.innerHTML=(newer.length?'<div class="vsep">Newer</div>'+newer.map(row).join(''):'')+(inst?'<div class="vsep">Installed</div>'+row(inst):'')+(older.length?'<div class="vsep">Older: go back (downgrade)</div>'+older.map(row).join(''):'');
  $$('#uList input').forEach(i=>i.onchange=versPick);$('#uVers').hidden=false;versPick()}
 function versPick(){const i=$('#uList input:checked'),b=$('#bInstall'),w=$('#uWarn');if(!i){b.disabled=true;b.textContent='Pick a version';b.className='btn primary';w.textContent='';return}
@@ -525,7 +527,8 @@ function go(p){if(!PAGES.includes(p))p='status';cur=p;
  if(S){common();FILL[p]()}load(true).catch(()=>{})}
 async function load(fill){S=await api('/api/state');common();if(cur==='status')FILL.status();else if(fill)FILL[cur]();}
 
-function common(){$('#bTag').textContent=S.ap.ssid;$('#fFw').textContent='Firmware '+S.fw;
+function common(){if(S.fw!==PAGE_FW){if(!sessionStorage.hmFw||sessionStorage.hmFw!==S.fw){sessionStorage.hmFw=S.fw;location.reload();return}}else sessionStorage.removeItem('hmFw');
+ $('#bTag').textContent=S.ap.ssid;$('#fFw').textContent='Firmware '+S.fw;
  tLine(S.taps);
  const hs=S.mode==='hotspot';$('#hsBanner').hidden=!hs;
  if(hs)$('#hsText').textContent=S.reason==='no_wifi'?'The board could not use its Wi-Fi, so monitoring is paused. Once it can join it again and nobody is using this page, it goes back to monitoring by itself.':'Monitoring is paused until you finish. With no page use for 10 minutes it restarts by itself.'}
@@ -556,7 +559,7 @@ updates(){const u=S.updates;$('#uFw').textContent=S.fw;$('#uLast').textContent='
  $('#uHour').innerHTML=[...Array(24)].map((_,h)=>`<option value="${h}"${h==u.hour?' selected':''}>${String(h).padStart(2,'0')}:00</option>`).join('');
  $('#uTz').innerHTML=S.tzs.map(t=>`<option value="${H(t.posix)}"${t.posix===u.tz?' selected':''}>${H(t.label)}</option>`).join('')},
 access(){['#pCur','#pNew','#pAgain'].forEach(s=>$(s).value='')},
-system(){const kv=[['Firmware',S.fw],['Board ID',S.tag],['Mode',S.mode==='hotspot'?'Setup hotspot':'Monitoring'],['Running for',upFor(S.uptime)],['Last restart',S.reset],['HTTPS stack peak',S.tlsPeak?S.tlsPeak+' of 6200 bytes':'No HTTPS yet'],['Free memory',Math.round(S.heap/1024)+' KB'],['Local time',S.time],['Wi-Fi',S.wifi.connected?S.wifi.ssid+' ('+S.wifi.ip+')':'Not connected'],['Hotspot',S.ap.ssid]];
+system(){const kv=[['Firmware',S.fw],['Board ID',S.tag],['Mode',S.mode==='hotspot'?'Setup hotspot':'Monitoring'],['Running for',upFor(S.uptime)],['Last restart',S.reset],['HTTPS stack peak',S.tlsPeak?S.tlsPeak+' of '+S.tlsSize+' bytes':'No HTTPS yet'],['Free memory',Math.round(S.heap/1024)+' KB'],['Local time',S.time],['Wi-Fi',S.wifi.connected?S.wifi.ssid+' ('+S.wifi.ip+')':'Not connected'],['Hotspot',S.ap.ssid]];
  $('#sysKv').innerHTML=kv.map(([k,v])=>`<div><span>${k}</span><span>${H(v)}</span></div>`).join('');$('#sWiring').value=S.wiring;guide()}};
 
 function devRow(d){const e=document.createElement('div');e.className='dev';
@@ -657,7 +660,7 @@ $('#bTest').onclick=e=>busy(e.currentTarget,async()=>{const r=await api('/api/di
 $('#bUpd').onclick=e=>busy(e.currentTarget,async()=>{const r=await api('/api/updates',{auto:$('#uAuto').checked?1:0,hour:$('#uHour').value,tz:$('#uTz').value});toast(r.message);await load(true)});
 $('#bUpNow').onclick=e=>busy(e.currentTarget,async()=>{const seq=S.updates.seq;await api('/api/update-now',{});
  updating('Updating…','Checking GitHub for a newer version. If there is one, it is downloaded and installed, and the board restarts: about a minute. Don\'t unplug it. This page reloads by itself.',seq)});
-$('#bCheckVer').onclick=e=>busy(e.currentTarget,async()=>{VERS=await api('/api/releases');versList()});
+$('#bCheckVer').onclick=e=>busy(e.currentTarget,async()=>{VERS=await api('/api/releases');await load(true);versList()});
 $('#bInstall').onclick=async e=>{const btn=e.currentTarget;const i=$('#uList input:checked');if(!i)return;const t=i.value,down=vc(t,S.fw)<0;
  if(!await ask(down?'Go back to '+t+'?':'Install '+t+'?',(down?'The board replaces '+S.fw+' with the older '+t+'. ':'')+$('#uWarn').textContent+' It restarts when it is done, in about a minute.',down?'Go back to '+t:'Install '+t,down))return;
  busy(btn,async()=>{const seq=S.updates.seq;await api('/api/install',{tag:t});

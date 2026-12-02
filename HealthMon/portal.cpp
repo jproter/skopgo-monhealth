@@ -66,11 +66,11 @@ static void sendJson(int code, const String& body) {
 }
 
 static void ok(const String& message = String()) {
-  sendJson(200, message.length() ? "{\"ok\":true,\"message\":" + js(message) + "}" : String(F("{\"ok\":true}")));
+  sendJson(200, message.length() ? String(F("{\"ok\":true,\"message\":")) + js(message) + "}" : String(F("{\"ok\":true}")));
 }
 
 static void fail(int code, const String& error, const char* name = "") {
-  sendJson(code, "{\"ok\":false,\"error\":" + js(error) + ",\"code\":\"" + name + "\"}");
+  sendJson(code, String(F("{\"ok\":false,\"error\":")) + js(error) + ",\"code\":\"" + name + "\"}");
 }
 
 // ---------------------------------------------------------------- sessions
@@ -131,7 +131,7 @@ static void sessionsLoad() {
     sessions[i].lastUse = now;                     // their idle time starts again from this start-up
     n++;
   }
-  if (n) Serial.printf("Settings page: %u sign-in%s kept from before the restart\n", n, n == 1 ? "" : "s");
+  if (n) Serial.printf_P(PSTR("Settings page: %u sign-in%s kept from before the restart\n"), n, n == 1 ? "" : "s");
 }
 
 void webSessionsClear() {
@@ -165,7 +165,7 @@ static void startSession() {
   current = slot;
   sessionsSave();
   // Max-Age: a phone's browser keeps it when it closes the tab; the board signs it out after 8 h unused anyway.
-  server.sendHeader(F("Set-Cookie"), "hm_session=" + t + F("; Path=/; Max-Age=28800; HttpOnly; SameSite=Strict"));
+  server.sendHeader(F("Set-Cookie"), String(F("hm_session=")) + t + F("; Path=/; Max-Age=28800; HttpOnly; SameSite=Strict"));
 }
 
 static void endSessions(int8_t keep) {
@@ -267,6 +267,8 @@ static String stateJson() {
   j += js(ESP.getResetReason());
   j += F(",\"tlsPeak\":");
   j += tlsStackPeak();
+  j += F(",\"tlsSize\":");
+  j += tlsStackSize();
   j += F(",\"heap\":");
   j += ESP.getFreeHeap();
   j += F(",\"time\":");
@@ -507,7 +509,7 @@ static void handleWifi() {
     WiFi.disconnect();
     WiFi.begin(cfg.wifiSsid.c_str(), cfg.wifiPass.c_str());
   }
-  ok("Saved. Joining " + ssid + "…");
+  ok(String(F("Saved. Joining ")) + ssid + "…");
 }
 
 static void handleHotspot() {
@@ -529,12 +531,12 @@ static void handleDevices() {
   Device devs[MAX_DEVICES];
   uint8_t count = 0;
   for (int i = 0; i < n; i++) {
-    String p = "d" + String(i) + "_";
+    String p = String(F("d")) + String(i) + "_";
     String url = server.arg(p + "url");
     url.trim();
     if (url.isEmpty()) continue;
     if (!url.startsWith("http://") && !url.startsWith("https://")) {
-      fail(400, "Device " + String(i + 1) + ": the URL must start with http:// or https://");
+      fail(400, String(F("Device ")) + String(i + 1) + ": the URL must start with http:// or https://");
       return;
     }
     Device& d = devs[count++];
@@ -543,7 +545,7 @@ static void handleDevices() {
     d.name.replace("|", "");
     d.name.trim();
     d.name = d.name.substring(0, 24);
-    if (d.name.isEmpty()) d.name = "Device " + String(count);
+    if (d.name.isEmpty()) d.name = String(F("Device ")) + String(count);
     d.enabled = server.arg(p + "on") == "1";
     d.kind = constrain(server.arg(p + "kind").toInt(), 0, CK_COUNT - 1);
     d.slowMs = d.kind == CK_WEB ? constrain(server.arg(p + "slow").toInt(), 0, 60000) : 0;
@@ -590,10 +592,10 @@ static void handleIndications() {
   if (!guard()) return;
   BlinkType bt[BLINK_TYPES];
   for (uint8_t i = 0; i < BLINK_TYPES; i++)
-    if (!blinkFromArgs("b" + String(i), bt[i])) { fail(400, "Blink type " + String(i + 1) + ": 0.1 to 10 s on and off."); return; }
+    if (!blinkFromArgs(String(F("b")) + String(i), bt[i])) { fail(400, String(F("Blink type ")) + String(i + 1) + ": 0.1 to 10 s on and off."); return; }
   Indication in[IND_COUNT];
   for (uint8_t k = 0; k < IND_COUNT; k++)
-    if (!indFromArgs("s" + String(k) + "_", in[k])) { fail(400, F("An image could not be read.")); return; }
+    if (!indFromArgs(String(F("s")) + String(k) + "_", in[k])) { fail(400, F("An image could not be read.")); return; }
   memcpy(cfg.blinks, bt, sizeof(bt));
   for (uint8_t k = 0; k < IND_COUNT; k++) cfg.ind[k] = in[k];
   if (!settingsSave()) { fail(500, F("Could not write the settings file.")); return; }
@@ -643,7 +645,7 @@ static void handleSilence() {
   uint8_t n = silenceStart();
   if (!n) { fail(400, F("Nothing is failing right now.")); return; }
   String until = silenceUntilText();
-  ok(String(n) + (n == 1 ? " device" : " devices") + " silenced " + (until.length() ? "until " + until : "for " + String(cfg.quietMin) + " min") + ".");
+  ok(String(n) + (n == 1 ? " device" : " devices") + " silenced " + (until.length() ? String(F("until ")) + until : String(F("for ")) + String(cfg.quietMin) + " min") + ".");
 }
 
 // The last knocks, for the live view on the page (polled about once a second while it's open).
@@ -738,7 +740,7 @@ static void handleReleases() {
   Release r[12];
   String err;
   uint8_t n = updateReleases(r, 12, err);
-  if (!n) { fail(502, "Could not list the releases: " + err); return; }
+  if (!n) { fail(502, String(F("Could not list the releases: ")) + err); return; }
   String j = F("{\"ok\":true,\"current\":\"" FW_VERSION "\",\"releases\":[");
   for (uint8_t i = 0; i < n; i++) {
     if (i) j += ',';
@@ -767,7 +769,7 @@ static void handleInstall() {
   if (compareVersions(tag, FW_VERSION) == 0) { fail(400, F("That version is already installed.")); return; }
   pendingInstall = tag;
   pendingAt = millis();
-  ok("Installing " + tag + ". The board restarts when it's done.");
+  ok(String(F("Installing ")) + tag + ". The board restarts when it's done.");
 }
 
 static void handleRestart() {
@@ -801,16 +803,16 @@ static void firmwareUpload() {
     uploadAllowed = fromThisPage() && findSession() >= 0 && cfg.webHash.length();
     if (!uploadAllowed) return;
     lastHit = millis();
-    Serial.printf("firmware: receiving %s\n", up.filename.c_str());
+    Serial.printf_P(PSTR("firmware: receiving %s\n"), up.filename.c_str());
     displayShow(ARROW_DOWN);
     WiFiUDP::stopAll();
     uint32_t space = (ESP.getFreeSketchSpace() - 0x1000) & 0xFFFFF000;
-    if (!Update.begin(space, U_FLASH)) uploadError = "Could not start: " + updaterError();
+    if (!Update.begin(space, U_FLASH)) uploadError = String(F("Could not start: ")) + updaterError();
   } else if (up.status == UPLOAD_FILE_WRITE) {
     if (uploadAllowed && uploadError.isEmpty() && Update.write(up.buf, up.currentSize) != up.currentSize)
-      uploadError = "Write failed: " + updaterError();
+      uploadError = String(F("Write failed: ")) + updaterError();
   } else if (up.status == UPLOAD_FILE_END) {
-    if (uploadAllowed && uploadError.isEmpty() && !Update.end(true)) uploadError = "Not installed: " + updaterError();
+    if (uploadAllowed && uploadError.isEmpty() && !Update.end(true)) uploadError = String(F("Not installed: ")) + updaterError();
   } else if (up.status == UPLOAD_FILE_ABORTED) {
     if (uploadAllowed) Update.end();
     uploadError = F("The upload was cut off.");
@@ -919,7 +921,7 @@ void portalRun(PortalReason why) {
   timeSetup();
 
   webBegin(true);
-  Serial.printf("setup: hotspot \"%s\", open http://192.168.4.1\n", cfg.apSsid.c_str());
+  Serial.printf_P(PSTR("setup: hotspot \"%s\", open http://192.168.4.1\n"), cfg.apSsid.c_str());
   consoleBegin();
   showIp();                                                 // 192.168.4.1 rolls by once, then the Wi-Fi symbol
 

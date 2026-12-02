@@ -110,7 +110,7 @@ int8_t rstHoldVerdict() {
   uint64_t nowMs = (uint64_t)tv.tv_sec * 1000 + tv.tv_usec / 1000;
   int64_t held = (int64_t)(nowMs - millis()) - (int64_t)pressedAtMs;   // the chip started when RST was let go
   holdVerdict = (held >= 10000 && held <= 20000) ? 1 : 0;
-  Serial.printf("\nRST was held about %.1f s\n", held / 1000.0);
+  Serial.printf_P(PSTR("\nRST was held about %.1f s\n"), held / 1000.0);
   return holdVerdict;
 }
 
@@ -118,8 +118,8 @@ int8_t rstHoldVerdict() {
 void showIp() {
   String text = consoleInPortal ? WiFi.softAPIP().toString()
                                 : WiFi.status() == WL_CONNECTED ? WiFi.localIP().toString() : String("0.0.0.0");
-  Serial.printf("\n[display] showing %s\n", text.c_str());
-  displayScroll("  " + text);
+  Serial.printf_P(PSTR("\n[display] showing %s\n"), text.c_str());
+  displayScroll(String(F("  ")) + text);
 }
 
 // ---------------------------------------------------------------- Flash (wired NodeMCU)

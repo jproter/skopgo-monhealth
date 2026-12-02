@@ -268,7 +268,7 @@ void displayTest() {
     for (uint8_t i = 0; i < 8; i++) rowsA[i] = 0x80 >> c;
     delay(200);
   }
-  Serial.printf("[display] test 4/4: all LEDs at the set brightness (%u of 15), 2 s\n", brightnessNow);
+  Serial.printf_P(PSTR("[display] test 4/4: all LEDs at the set brightness (%u of 15), 2 s\n"), brightnessNow);
   for (uint8_t i = 0; i < 8; i++) rowsA[i] = 0xFF;
   delay(2000);
   Serial.println(F("[display] test done"));

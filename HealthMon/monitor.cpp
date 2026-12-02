@@ -8,6 +8,7 @@
 #include <ESP8266WiFi.h>
 #include <ESP8266HTTPClient.h>
 #include <memory>
+#include <StackThunk.h>
 #include "app.h"
 #include "quiettls.h"
 
@@ -15,13 +16,50 @@ static const uint16_t TIMEOUT_MS     = 4000;    // text and JSON checks
 static const uint16_t WEB_TIMEOUT_MS = 10000;   // web pages
 static const int      MAX_BODY       = 4096;    // longest JSON answer read
 
-// ---------------------------------------------------------------- quiet interrupts during TLS set-up (quiettls.h)
+// ---------------------------------------------------------------- BearSSL's stack, and quiet interrupts (quiettls.h)
+// The ESP8266 core runs BearSSL on a stack of its own, fixed at 6200 bytes. An ECDHE-ECDSA handshake (every HTTPS
+// device here) comes within a few bytes of that, and any interrupt landing at the deepest point (Wi-Fi, serial)
+// overflowed it: "Stack smashing detected", a crash. The core keeps that stack in two global pointers, read at every
+// call, so at start-up it is swapped for a bigger one, taken once and kept for good (no hole left in the memory
+// after each check either).
+static const uint32_t TLS_STACK_BYTES = 7680;
+static const uint32_t PAINT = 0xdeadbeef;       // the core's paint: its overflow check looks at the bottom word
+static uint32_t tlsStackWords = 0;
 static uint8_t quietDepth = 0;
 static uint32_t stackPeak = 0;
 
+void tlsStackInit() {
+  stack_thunk_add_ref();                         // the core allocates its 6200 bytes; this reference is never given back
+  uint32_t words = TLS_STACK_BYTES / 4;
+  free(stack_thunk_ptr);                         // swap them for a bigger stack, in the same place if it fits
+  uint32_t* big = (uint32_t*)malloc(words * 4);
+  if (!big) {                                    // can't happen this early; if it did, keep the core's size
+    words = 6200 / 4;
+    big = (uint32_t*)malloc(words * 4);
+  }
+  for (uint32_t i = 0; i < words; i++) big[i] = PAINT;
+  stack_thunk_ptr = big;
+  stack_thunk_top = big + words - 1;
+  tlsStackWords = words;
+}
+
+uint32_t tlsStackSize() { return tlsStackWords * 4; }
+
+// The most of it ever used: the words at the bottom still holding the paint were never reached.
+static uint32_t tlsStackUsed() {
+  if (!tlsStackWords || !stack_thunk_ptr) return 0;
+  uint32_t n = 0;
+  while (n < tlsStackWords && stack_thunk_ptr[n] == PAINT) n++;
+  return (tlsStackWords - n) * 4;
+}
+
 void tlsQuiet(bool on) {
   if (on) {
-    if (quietDepth++ == 0) { displayQuiet(true); tapQuiet(true); }
+    if (quietDepth++ == 0) {
+      Serial.flush();                            // the serial port's interrupt, too, stays away from the handshake
+      displayQuiet(true);
+      tapQuiet(true);
+    }
   } else if (quietDepth && --quietDepth == 0) {
     displayQuiet(false);
     tapQuiet(false);
@@ -29,10 +67,19 @@ void tlsQuiet(bool on) {
 }
 
 void tlsNoteStack(uint32_t used) {
+  if (!used) used = tlsStackUsed();
   if (used > stackPeak) stackPeak = used;
 }
 
 uint32_t tlsStackPeak() { return stackPeak; }
+
+// Ends a check's connection with a reset rather than a close. A connection the board closes first stays in TIME_WAIT
+// for about 2 minutes, and its bookkeeping is a small block of memory: with 8 checks every 15 s, dozens of them ended
+// up scattered between the big HTTPS buffers, until no block was left big enough for the next connection.
+static void endHttp(HTTPClient& http) {
+  if (WiFiClient* c = http.getStreamPtr()) c->abort();
+  http.end();
+}
 
 const char* statusName(Status s) {
   switch (s) {
@@ -112,14 +159,14 @@ Status checkDevice(const Device& d, String& detail) {
   uint32_t ms = millis() - t0;
   if (code <= 0) {
     detail = HTTPClient::errorToString(code);
-    http.end();
+    endHttp(http);
     return ST_DOWN;
   }
   String body;
   int size = http.getSize();
   int limit = d.kind == CK_JSON ? MAX_BODY : d.kind == CK_TEXT ? 64 : 0;
   if (limit && size <= limit && (size >= 0 || d.kind == CK_JSON)) body = http.getString();   // -1: chunked
-  http.end();
+  endHttp(http);
   body.trim();
   String http_ = String("HTTP ") + code;
 
@@ -137,18 +184,18 @@ Status checkDevice(const Device& d, String& detail) {
       detail = st;
       String v = jsonValue(body, "version"), up = jsonValue(body, "uptimeSeconds");
       String total = jsonValue(body, "total"), off = jsonValue(body, "offline");
-      if (v.length()) detail += (v[0] == 'v' || v[0] == 'V') ? ", " + v : ", v" + v;
-      if (up.length()) detail += ", up " + uptimeText(up);
-      if (total.length()) detail += ", " + total + " total";
-      if (off.length() && off != "0") detail += ", " + off + " offline";
+      if (v.length()) detail += (v[0] == 'v' || v[0] == 'V') ? String(F(", ")) + v : String(F(", v")) + v;
+      if (up.length()) detail += String(F(", up ")) + uptimeText(up);
+      if (total.length()) detail += String(F(", ")) + total + " total";
+      if (off.length() && off != "0") detail += String(F(", ")) + off + " offline";
       if (st == "ok" && code < 400) return ST_OK;
       if (st == "degraded") return ST_ALARM;
-      if (code >= 400) detail += " (" + http_ + ")";
+      if (code >= 400) detail += String(F(" (")) + http_ + ")";
       return ST_DOWN;
     }
 
     default:                                     // CK_TEXT
-      detail = http_ + (body.length() ? " " + body : "");
+      detail = http_ + (body.length() ? String(F(" ")) + body : "");
       if (body == "ALARM" || code == 503) return ST_ALARM;
       if (code == 404) { detail += ", endpoint not deployed"; return ST_ALARM; }
       if (code == 200 && (body == "OK" || body.isEmpty())) return ST_OK;

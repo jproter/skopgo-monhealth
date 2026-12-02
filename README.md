@@ -214,7 +214,17 @@ The page always asks for a password, on the network and on the hotspot.
 - **Change it** on the page under **Access**. Other browsers signed in to the board are signed out.
 - **Forgot it?** Serial menu 12 removes it, and the next sign-in sets a new one. A factory reset erases it too.
 
-The sign-in screen also explains the RST button and, with a tap sensor fitted, what the taps do. After 5 wrong passwords in a row, sign-in pauses for 30 s. Each sign-in lasts until you sign out, or 8 hours without using the page. A sign-in survives the board restarting (an update, RST, a crash): it's kept in the chip's RTC memory, which only a power cut clears. **System** shows how long the board has been running and why it last restarted.
+The sign-in screen also explains the RST button and, with a tap sensor fitted, what the taps do. After 5 wrong passwords in a row, sign-in pauses for 30 s. Each sign-in lasts until you sign out, or 8 hours without using the page. A sign-in survives the board restarting (an update, RST, a crash): it's kept in the chip's RTC memory, which only a power cut clears. **System** shows how long the board has been running, why it last restarted, and the most of BearSSL's stack an HTTPS connection has used.
+
+### HTTPS and memory
+
+An HTTPS check needs about 30 KB of the ESP8266's memory at once, and BearSSL (the TLS library) runs on a stack of its own. The ESP8266 core makes that stack 6200 bytes; a handshake with these servers (ECDHE-ECDSA, P-256) reaches about 5940, so one interrupt at the wrong moment overflowed it ("Stack smashing detected", a crash, a restart). The firmware therefore:
+
+- swaps BearSSL's stack for a 7680-byte one at start-up, taken once and kept;
+- pauses the display timer and the tap sensor, and lets the serial port finish, while a connection is set up;
+- keeps its fixed texts in flash rather than in memory.
+
+Serial menu 1 prints the stack peak and the free memory; with the live check log on (menu 8), every check line ends with them.
 
 ### Menu
 
@@ -363,7 +373,7 @@ Switch on menu 8, *Live check log*, to see each check, for example `[check] JOTA
 | `HealthMon/taps.cpp` | The tap sensor, the error list, the silence and its rules |
 | `HealthMon/display.cpp` | MAX7219 driver, pins for each wiring, orientation, the shapes, the font and scrolling text |
 | `HealthMon/monitor.cpp` | Asking one device and judging its answer |
-| `HealthMon/quiettls.h` | The HTTPS client: the display timer and the tap sensor pause while it connects, so BearSSL's stack can't overflow |
+| `HealthMon/quiettls.h` | The HTTPS client: the display timer and the tap sensor pause while it connects (BearSSL's stack, enlarged at start-up, is in `monitor.cpp`) |
 | `HealthMon/portal.cpp` | The setup hotspot, the web server, sign-in and the page's JSON API |
 | `HealthMon/webpage.h` | The settings page itself (HTML, styles and script) |
 | `HealthMon/settings.cpp` | Saving and loading settings, the page's password, factory reset |

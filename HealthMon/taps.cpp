@@ -118,7 +118,7 @@ static void noteBursts() {
     hist[0] = b;
     if (histCount < RING) histCount++;
     if (tapLog)
-      Serial.printf("\n[tap] burst: %u changes, %u ms -> %s\n", b.edges, b.ms,
+      Serial.printf_P(PSTR("\n[tap] burst: %u changes, %u ms -> %s\n"), b.edges, b.ms,
                     b.verdict == TAP_COUNTED ? "tap" : b.verdict == TAP_WEAK ? "too weak" : "too soon after the last tap");
   }
 }
@@ -178,7 +178,7 @@ String errorsText() {
     const Device& d = cfg.dev[i];
     if (!d.enabled || d.url.isEmpty() || !failing(lastStatus[i])) continue;
     n++;
-    items += "   " + String(n) + "- " + d.name;
+    items += String(F("   ")) + String(n) + "- " + d.name;
     if (silenceHides(i, lastStatus[i])) items += F(" (silenced)");
   }
   return String(n) + (n == 1 ? " err" : " errs") + items + "   end";
@@ -186,7 +186,7 @@ String errorsText() {
 
 void showErrors() {
   String t = errorsText();
-  Serial.printf("\n[display] showing %s\n", t.c_str());
+  Serial.printf_P(PSTR("\n[display] showing %s\n"), t.c_str());
   displayScroll(t);
 }
 
@@ -226,7 +226,7 @@ static void quietStop() {
 
 static void forget(uint8_t i, const char* why) {
   quietAs[i] = ST_UNKNOWN;
-  Serial.printf("\n[silence] %s shows again: %s\n", cfg.dev[i].name.c_str(), why);
+  Serial.printf_P(PSTR("\n[silence] %s shows again: %s\n"), cfg.dev[i].name.c_str(), why);
   for (auto q : quietAs) if (q != ST_UNKNOWN) { quietSave(); return; }
   Serial.println(F("[silence] nothing left silenced"));
   quietStop();
@@ -249,7 +249,7 @@ uint8_t silenceStart() {
   quietUntil = t ? t + cfg.quietMin * 60L : 0;
   quietSave();
   refreshOverall();
-  Serial.printf("\n[silence] %u device%s silenced for %u min\n", n, n == 1 ? "" : "s", cfg.quietMin);
+  Serial.printf_P(PSTR("\n[silence] %u device%s silenced for %u min\n"), n, n == 1 ? "" : "s", cfg.quietMin);
   return n;
 }
 
@@ -281,7 +281,7 @@ void silenceLoad() {
   f.close();
   if (!n || quietUntil < TIME_VALID) { quietStop(); return; }
   quietOn = fromFile = quietSaved = true;
-  Serial.printf("Silence kept from before the restart: %u device%s\n", n, n == 1 ? "" : "s");
+  Serial.printf_P(PSTR("Silence kept from before the restart: %u device%s\n"), n, n == 1 ? "" : "s");
 }
 
 void silenceAfterCheck(uint8_t i, Status s) {
@@ -340,8 +340,8 @@ static void silenceByTaps() {
   uint8_t n = silenceStart();
   if (!n) { showErrors(); return; }               // nothing failing: "0 errs   end"
   String until = silenceUntilText();
-  String t = String(n) + " silenced " + (until.length() ? "till " + until : "for " + String(cfg.quietMin) + " min");
-  Serial.printf("[display] showing %s\n", t.c_str());
+  String t = String(n) + " silenced " + (until.length() ? String(F("till ")) + until : String(F("for ")) + String(cfg.quietMin) + " min");
+  Serial.printf_P(PSTR("[display] showing %s\n"), t.c_str());
   displayScroll(t);
 }
 
@@ -361,7 +361,7 @@ void tapPoll() {
   if (tapCalibrating()) return;                    // the settings page is measuring knocks: they do nothing
   lastCount = n;
   lastCountAt = millis();
-  Serial.printf("\n[tap] %u tap%s\n", n, n == 1 ? "" : "s");
+  Serial.printf_P(PSTR("\n[tap] %u tap%s\n"), n, n == 1 ? "" : "s");
   switch (n) {
     case 1: showErrors(); break;
     case 2: showIp(); break;

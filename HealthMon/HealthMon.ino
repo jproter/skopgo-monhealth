@@ -117,7 +117,9 @@ void runCheck() {
     Status s = checkDevice(d, detail);
     lastStatus[i] = s;
     lastDetail[i] = detail;
-    if (consoleLog) Serial.printf("\n[check] %s -> %s (%s)\n", d.name.c_str(), statusName(s), detail.c_str());
+    if (consoleLog)
+      Serial.printf_P(PSTR("\n[check] %s -> %s (%s) [free %u, biggest block %u, TLS stack peak %lu]\n"), d.name.c_str(),
+                      statusName(s), detail.c_str(), ESP.getFreeHeap(), ESP.getMaxFreeBlockSize(), (unsigned long)tlsStackPeak());
     silenceAfterCheck(i, s);
     render();                                     // keep the flash going between devices
     consolePoll();
@@ -175,7 +177,12 @@ static void watchWifi() {
 
 void setup() {
   Serial.begin(115200);
-  Serial.println("\nSkopGO HealthMon " FW_VERSION);
+  Serial.println(F("\nSkopGO HealthMon " FW_VERSION));
+  // BearSSL's stack, enlarged and taken once now while memory is still in one piece, and kept: otherwise every HTTPS
+  // check takes it and gives it back, and the holes left between other allocations can leave no block big enough
+  // for the next connection (out of memory, a crash). See monitor.cpp.
+  tlsStackInit();
+  for (auto& s : lastDetail) s.reserve(64);       // each check's answer is copied into this room, not a new block
   uint8_t presses = rstBegin();
   LittleFS.begin();
   bool saved = settingsLoad();
@@ -183,8 +190,8 @@ void setup() {
   displaySetRotation(cfg.rotation);
   silenceLoad();
   if (rstEraseConfirmed()) factoryReset();         // RST pressed while the X flashed: never returns
-  Serial.printf("Wiring: %s\n", wiringName(cfg.wiring));
-  if (presses) Serial.printf("RST pressed %u time%s\n", presses, presses == 1 ? "" : "s");
+  Serial.printf_P(PSTR("Wiring: %s\n"), wiringName(cfg.wiring));
+  if (presses) Serial.printf_P(PSTR("RST pressed %u time%s\n"), presses, presses == 1 ? "" : "s");
 
   bool asked = presses >= 2;
   bool wantSetup = asked || !saved || cfg.wifiSsid.isEmpty();
@@ -212,10 +219,10 @@ void setup() {
   t0 = millis();
   while (!wifiReady() && millis() - t0 < JOIN_TIMEOUT_MS) { consolePoll(); delay(50); }
   if (!wifiReady()) {
-    Serial.printf("Wi-Fi: could not join %s, opening the setup hotspot\n", cfg.wifiSsid.c_str());
+    Serial.printf_P(PSTR("Wi-Fi: could not join %s, opening the setup hotspot\n"), cfg.wifiSsid.c_str());
     portalRun(PORTAL_NO_WIFI);                    // never returns
   }
-  Serial.printf("Wi-Fi: %s\n", WiFi.localIP().toString().c_str());
+  Serial.printf_P(PSTR("Wi-Fi: %s\n"), WiFi.localIP().toString().c_str());
   joinedAt = millis();
   ipAfterStart = presses == 1;
   consoleBegin();

@@ -62,7 +62,7 @@ static void rejoin() {
   if (cfg.wifiSsid.isEmpty()) return;
   WiFi.disconnect();
   WiFi.begin(cfg.wifiSsid.c_str(), cfg.wifiPass.c_str());
-  Serial.printf("  Joining %s...\n", cfg.wifiSsid.c_str());
+  Serial.printf_P(PSTR("  Joining %s...\n"), cfg.wifiSsid.c_str());
 }
 
 static bool parseInt(String v, long lo, long hi, long& out) {
@@ -83,7 +83,7 @@ static String checkLedText() {
   return "blink type " + String(cfg.checkLed - 1);
 }
 
-static void item(int n, const String& text) { Serial.printf(" %2d  %s\n", n, text.c_str()); }
+static void item(int n, const String& text) { Serial.printf_P(PSTR(" %2d  %s\n"), n, text.c_str()); }
 
 static void listDevices() {
   bool any = false;
@@ -91,7 +91,7 @@ static void listDevices() {
     const Device& d = cfg.dev[i];
     if (d.url.isEmpty()) continue;
     any = true;
-    Serial.printf(" %2u  %-16s %-4s %-6s %-5s %s\n", i + 1, d.name.c_str(), d.enabled ? "on" : "off",
+    Serial.printf_P(PSTR(" %2u  %-16s %-4s %-6s %-5s %s\n"), i + 1, d.name.c_str(), d.enabled ? "on" : "off",
                   d.enabled ? statusName(lastStatus[i]) : "", d.kind == CK_WEB ? "web" : d.kind == CK_JSON ? "json" : "text",
                   d.url.c_str());
   }
@@ -107,7 +107,7 @@ static void checkAll() {
     any = true;
     String detail;
     Status s = checkDevice(d, detail);
-    Serial.printf("  %2u %-16s %-6s %s%s\n", i + 1, d.name.c_str(), statusName(s), detail.c_str(), d.enabled ? "" : "  (not monitored)");
+    Serial.printf_P(PSTR("  %2u %-16s %-6s %s%s\n"), i + 1, d.name.c_str(), statusName(s), detail.c_str(), d.enabled ? "" : "  (not monitored)");
   }
   if (!any) Serial.println(F("  No devices saved."));
 }
@@ -115,7 +115,7 @@ static void checkAll() {
 static String silenceLine() {
   if (!silenceActive()) return "off";
   String until = silenceUntilText();
-  return String(silenceHidingCount()) + " hidden, " + (until.length() ? "until " + until : String((silenceLeftSec() + 59) / 60) + " min left");
+  return String(silenceHidingCount()) + " hidden, " + (until.length() ? String(F("until ")) + until : String((silenceLeftSec() + 59) / 60) + " min left");
 }
 
 static String lastTapLine() {
@@ -125,20 +125,21 @@ static String lastTapLine() {
 }
 
 static void printStatus() {
-  Serial.printf("  Firmware   %s\n", FW_VERSION);
-  Serial.printf("  Mode       %s\n", consoleInPortal ? "setup hotspot open" : "monitoring");
+  Serial.printf_P(PSTR("  Firmware   %s\n"), FW_VERSION);
+  Serial.printf_P(PSTR("  Mode       %s\n"), consoleInPortal ? "setup hotspot open" : "monitoring");
   uint32_t up = millis() / 60000;
-  Serial.printf("  Running    %lu h %lu min (last restart: %s)\n", (unsigned long)(up / 60), (unsigned long)(up % 60), ESP.getResetReason().c_str());
-  Serial.printf("  HTTPS      BearSSL stack peak %lu of 6200 bytes, free memory %u bytes\n", (unsigned long)tlsStackPeak(), ESP.getFreeHeap());
-  Serial.printf("  Wiring     %s\n", wiringName(cfg.wiring));
-  Serial.printf("  Page       password %s\n", cfg.webHash.length() ? "set" : "not set yet (the next sign-in sets one)");
-  Serial.printf("  Wi-Fi      %s\n", wifiLine().c_str());
-  if (WiFi.status() == WL_CONNECTED) Serial.printf("  Signal     %d dBm\n", WiFi.RSSI());
-  Serial.printf("  Time       %s\n", localTimeText().c_str());
-  Serial.printf("  Overall    %s\n", statusName(overallStatus));
-  Serial.printf("  Silence    %s\n", silenceLine().c_str());
-  Serial.printf("  Last tap   %s\n", lastTapLine().c_str());
-  Serial.printf("  Update     %s\n", updateLastResult().c_str());
+  Serial.printf_P(PSTR("  Running    %lu h %lu min (last restart: %s)\n"), (unsigned long)(up / 60), (unsigned long)(up % 60), ESP.getResetReason().c_str());
+  Serial.printf_P(PSTR("  HTTPS      BearSSL stack peak %lu of %lu bytes, free memory %u bytes (biggest block %u)\n"),
+                  (unsigned long)tlsStackPeak(), (unsigned long)tlsStackSize(), ESP.getFreeHeap(), ESP.getMaxFreeBlockSize());
+  Serial.printf_P(PSTR("  Wiring     %s\n"), wiringName(cfg.wiring));
+  Serial.printf_P(PSTR("  Page       password %s\n"), cfg.webHash.length() ? "set" : "not set yet (the next sign-in sets one)");
+  Serial.printf_P(PSTR("  Wi-Fi      %s\n"), wifiLine().c_str());
+  if (WiFi.status() == WL_CONNECTED) Serial.printf_P(PSTR("  Signal     %d dBm\n"), WiFi.RSSI());
+  Serial.printf_P(PSTR("  Time       %s\n"), localTimeText().c_str());
+  Serial.printf_P(PSTR("  Overall    %s\n"), statusName(overallStatus));
+  Serial.printf_P(PSTR("  Silence    %s\n"), silenceLine().c_str());
+  Serial.printf_P(PSTR("  Last tap   %s\n"), lastTapLine().c_str());
+  Serial.printf_P(PSTR("  Update     %s\n"), updateLastResult().c_str());
   Serial.println(F("  Devices:"));
   listDevices();
 }
@@ -149,42 +150,42 @@ static void draw() {
   switch (menu) {
     case M_MAIN:
       Serial.println(RULE);
-      Serial.printf(" SkopGO HealthMon %s - %s - %s\n", FW_VERSION, consoleInPortal ? "setup hotspot open" : "monitoring",
+      Serial.printf_P(PSTR(" SkopGO HealthMon %s - %s - %s\n"), FW_VERSION, consoleInPortal ? "setup hotspot open" : "monitoring",
                     overallStatus == ST_UNKNOWN ? "no result yet" : statusName(overallStatus));
-      Serial.printf(" Wi-Fi: %s\n", wifiLine().c_str());
+      Serial.printf_P(PSTR(" Wi-Fi: %s\n"), wifiLine().c_str());
       Serial.println(RULE);
-      item(1, "Status");
-      item(2, "Wi-Fi (router)");
-      item(3, "Setup hotspot");
-      item(4, "Monitored devices");
-      item(5, "Display");
-      item(6, "Updates");
-      item(7, "Check devices now");
+      item(1, F("Status"));
+      item(2, F("Wi-Fi (router)"));
+      item(3, F("Setup hotspot"));
+      item(4, F("Monitored devices"));
+      item(5, F("Display"));
+      item(6, F("Updates"));
+      item(7, F("Check devices now"));
       item(8, String("Live check log: ") + onOff(consoleLog));
       item(9, consoleInPortal ? "Setup hotspot is open" : "Open the setup hotspot now");
-      item(10, "Restart");
-      item(11, "Factory reset");
+      item(10, F("Restart"));
+      item(11, F("Factory reset"));
       item(12, String("Settings page password: ") + (cfg.webHash.length() ? "set (remove it)" : "not set yet"));
-      item(13, "Display test");
-      item(14, "Taps and silence");
+      item(13, F("Display test"));
+      item(14, F("Taps and silence"));
       Serial.print(F("Choose: "));
       break;
 
     case M_TAPS:
       Serial.println(F(" Taps and silence"));
-      Serial.printf("   Sensor     %s\n   Last tap   %s\n   Silence    %s\n", tapPinsText().c_str(), lastTapLine().c_str(),
+      Serial.printf_P(PSTR("   Sensor     %s\n   Last tap   %s\n   Silence    %s\n"), tapPinsText().c_str(), lastTapLine().c_str(),
                     silenceLine().c_str());
       Serial.println(F("   1 tap = error list, 2 taps = IP address, 3 taps = silence the current errors"));
       item(1, String("Tap sensor: ") + onOff(cfg.tapOn) + " (switch)");
-      item(2, "Silence for: " + String(cfg.quietMin) + " min");
+      item(2, String(F("Silence for: ")) + String(cfg.quietMin) + " min");
       item(3, String("A silenced device that gets worse (alarm to down) shows again: ") + onOff(cfg.quietWorse) + " (switch)");
       item(4, String("A silenced device that recovers, then fails again, shows again: ") + onOff(cfg.quietRecover) + " (switch)");
       item(5, String("Keep the silence after a restart: ") + onOff(cfg.quietKeep) + " (switch)");
       item(6, silenceActive() ? "End the silence now" : "Silence the current errors now");
-      item(7, "Show the error list on the display");
-      item(8, "Minimum strength: " + String(cfg.tapMin) + " change" + (cfg.tapMin == 1 ? "" : "s") + " (1 = every knock counts)");
+      item(7, F("Show the error list on the display"));
+      item(8, String(F("Minimum strength: ")) + String(cfg.tapMin) + " change" + (cfg.tapMin == 1 ? "" : "s") + " (1 = every knock counts)");
       item(9, String("Live knock log: ") + onOff(tapLog) + " (switch; prints each knock's strength)");
-      item(0, "Back");
+      item(0, F("Back"));
       Serial.print(F("Choose: "));
       break;
 
@@ -198,12 +199,12 @@ static void draw() {
 
     case M_WIFI:
       Serial.println(F(" Wi-Fi (router)"));
-      Serial.printf("   Network   %s\n   Password  %s\n   Now       %s\n", cfg.wifiSsid.length() ? cfg.wifiSsid.c_str() : "(none)",
+      Serial.printf_P(PSTR("   Network   %s\n   Password  %s\n   Now       %s\n"), cfg.wifiSsid.length() ? cfg.wifiSsid.c_str() : "(none)",
                     secret(cfg.wifiPass), wifiLine().c_str());
-      item(1, "Pick a network from a scan");
-      item(2, "Type the network name");
-      item(3, "Change the password");
-      item(0, "Back");
+      item(1, F("Pick a network from a scan"));
+      item(2, F("Type the network name"));
+      item(3, F("Change the password"));
+      item(0, F("Back"));
       Serial.print(F("Choose: "));
       break;
 
@@ -218,12 +219,12 @@ static void draw() {
           for (uint8_t j = 0; j < scanCount && !dup; j++) dup = scanned[j] == s;
           if (dup) continue;
           scanned[scanCount++] = s;
-          Serial.printf(" %2u  %-24s %4d dBm%s\n", scanCount, s.c_str(), WiFi.RSSI(i), WiFi.encryptionType(i) == ENC_TYPE_NONE ? "  open" : "");
+          Serial.printf_P(PSTR(" %2u  %-24s %4d dBm%s\n"), scanCount, s.c_str(), WiFi.RSSI(i), WiFi.encryptionType(i) == ENC_TYPE_NONE ? "  open" : "");
         }
         WiFi.scanDelete();
       }
       if (!scanCount) Serial.println(F("     (none found)"));
-      item(0, "Back");
+      item(0, F("Back"));
       Serial.print(F("Choose a network: "));
       break;
 
@@ -232,21 +233,21 @@ static void draw() {
       break;
 
     case A_PASS:
-      if (passIsNew) Serial.printf("Password for %s (Enter = open network): ", cfg.wifiSsid.c_str());
+      if (passIsNew) Serial.printf_P(PSTR("Password for %s (Enter = open network): "), cfg.wifiSsid.c_str());
       else Serial.print(F("New password (Enter = keep it): "));
       break;
 
     case M_AP:
       Serial.println(F(" Setup hotspot (used the next time setup opens)"));
-      Serial.printf("   Name      %s\n   Password  %s\n", cfg.apSsid.c_str(), secret(cfg.apPass));
-      item(1, "Change the name");
-      item(2, "Change the password");
-      item(0, "Back");
+      Serial.printf_P(PSTR("   Name      %s\n   Password  %s\n"), cfg.apSsid.c_str(), secret(cfg.apPass));
+      item(1, F("Change the name"));
+      item(2, F("Change the password"));
+      item(0, F("Back"));
       Serial.print(F("Choose: "));
       break;
 
     case A_AP_NAME:
-      Serial.printf("Hotspot name (Enter = keep \"%s\"): ", cfg.apSsid.c_str());
+      Serial.printf_P(PSTR("Hotspot name (Enter = keep \"%s\"): "), cfg.apSsid.c_str());
       break;
 
     case A_AP_PASS:
@@ -257,41 +258,41 @@ static void draw() {
       Serial.println(F(" Monitored devices       on   last   check URL"));
       listDevices();
       Serial.println(F("  a  Add a device"));
-      item(0, "Back");
+      item(0, F("Back"));
       Serial.print(F("Choose a device to edit, or a: "));
       break;
 
     case M_DEV: {
       const Device& d = cfg.dev[devIdx];
-      Serial.printf(" Device %d: %s\n   URL        %s\n   Monitored  %s\n   Last       %s %s\n", devIdx + 1, d.name.c_str(), d.url.c_str(),
+      Serial.printf_P(PSTR(" Device %d: %s\n   URL        %s\n   Monitored  %s\n   Last       %s %s\n"), devIdx + 1, d.name.c_str(), d.url.c_str(),
                     onOff(d.enabled), statusName(lastStatus[devIdx]), lastDetail[devIdx].c_str());
-      item(1, "Rename");
-      item(2, "Change the URL");
+      item(1, F("Rename"));
+      item(2, F("Change the URL"));
       item(3, String("Check type: ") + checkKindName(d.kind));
-      item(4, "Slow limit: " + (d.kind != CK_WEB ? String("only for web pages") : d.slowMs ? String(d.slowMs) + " ms" : String("none")));
+      item(4, String(F("Slow limit: ")) + (d.kind != CK_WEB ? String("only for web pages") : d.slowMs ? String(d.slowMs) + " ms" : String("none")));
       item(5, String("Monitored: ") + onOff(d.enabled) + " (switch)");
-      item(6, "Check it now");
-      item(7, "Remove");
-      item(0, "Back");
+      item(6, F("Check it now"));
+      item(7, F("Remove"));
+      item(0, F("Back"));
       Serial.print(F("Choose: "));
       break;
     }
 
     case A_DEV_URL:
       if (adding) Serial.print(F("URL, http://... or https://... (Enter = cancel): "));
-      else Serial.printf("New URL (Enter = keep %s): ", cfg.dev[devIdx].url.c_str());
+      else Serial.printf_P(PSTR("New URL (Enter = keep %s): "), cfg.dev[devIdx].url.c_str());
       break;
 
     case A_DEV_NAME:
-      if (adding) Serial.printf("Name (Enter = \"Device %d\"): ", devIdx + 1);
-      else Serial.printf("New name (Enter = keep \"%s\"): ", cfg.dev[devIdx].name.c_str());
+      if (adding) Serial.printf_P(PSTR("Name (Enter = \"Device %d\"): "), devIdx + 1);
+      else Serial.printf_P(PSTR("New name (Enter = keep \"%s\"): "), cfg.dev[devIdx].name.c_str());
       break;
 
     case A_DEV_KIND:
       Serial.println(F(" How is its answer judged?"));
-      item(1, "OK/ALARM text   200 OK = fine, ALARM or 503 = alarm (JOTA2)");
-      item(2, "Web page        HTTP below 400 = fine, 400 and up = down");
-      item(3, "JSON status     {\"status\":\"ok\"} = fine, \"degraded\" = alarm");
+      item(1, F("OK/ALARM text   200 OK = fine, ALARM or 503 = alarm (JOTA2)"));
+      item(2, F("Web page        HTTP below 400 = fine, 400 and up = down"));
+      item(3, F("JSON status     {\"status\":\"ok\"} = fine, \"degraded\" = alarm"));
       Serial.print(adding ? F("Choose (Enter = web page): ") : F("Choose (Enter = keep it): "));
       break;
 
@@ -301,25 +302,25 @@ static void draw() {
 
     case M_DISPLAY:
       Serial.println(F(" Display"));
-      item(1, "Brightness: " + String(cfg.brightness) + " (0 to 15)");
-      item(2, "Check every: " + String(cfg.checkEverySec) + " s");
-      item(3, "Image rotation: " + String(cfg.rotation) + " degrees");
+      item(1, String(F("Brightness: ")) + String(cfg.brightness) + " (0 to 15)");
+      item(2, String(F("Check every: ")) + String(cfg.checkEverySec) + " s");
+      item(3, String(F("Image rotation: ")) + String(cfg.rotation) + " degrees");
       item(4, String("Wiring: ") + wiringName(cfg.wiring));
-      item(5, "Display test");
-      item(6, "Glitch hunt: normal, sending stopped, radio off (about 1 min, then restarts)");
-      item(7, "Blink types: 1 = " + blinkText(0) + ", 2 = " + blinkText(1) + ", 3 = " + blinkText(2));
-      item(8, "Top-right LED while checking: " + checkLedText());
-      item(9, "Status images: back to the defaults (they're drawn on the settings page, Display)");
-      item(0, "Back");
+      item(5, F("Display test"));
+      item(6, F("Glitch hunt: normal, sending stopped, radio off (about 1 min, then restarts)"));
+      item(7, String(F("Blink types: 1 = ")) + blinkText(0) + ", 2 = " + blinkText(1) + ", 3 = " + blinkText(2));
+      item(8, String(F("Top-right LED while checking: ")) + checkLedText());
+      item(9, F("Status images: back to the defaults (they're drawn on the settings page, Display)"));
+      item(0, F("Back"));
       Serial.print(F("Choose: "));
       break;
 
     case A_ROT:
       Serial.println(F(" Image rotation (from the image as built)"));
-      item(1, "0 degrees");
-      item(2, "90 degrees clockwise");
-      item(3, "180 degrees");
-      item(4, "-90 degrees (counter-clockwise)");
+      item(1, F("0 degrees"));
+      item(2, F("90 degrees clockwise"));
+      item(3, F("180 degrees"));
+      item(4, F("-90 degrees (counter-clockwise)"));
       Serial.print(F("Choose (Enter = keep it): "));
       break;
 
@@ -340,11 +341,11 @@ static void draw() {
 
     case A_CHECKLED:
       Serial.println(F(" The top-right LED while a check runs"));
-      item(1, "Off");
-      item(2, "Lit");
-      item(3, "Blink type 1 (" + blinkText(0) + ")");
-      item(4, "Blink type 2 (" + blinkText(1) + ")");
-      item(5, "Blink type 3 (" + blinkText(2) + ")");
+      item(1, F("Off"));
+      item(2, F("Lit"));
+      item(3, String(F("Blink type 1 (")) + blinkText(0) + ")");
+      item(4, String(F("Blink type 2 (")) + blinkText(1) + ")");
+      item(5, String(F("Blink type 3 (")) + blinkText(2) + ")");
       Serial.print(F("Choose (Enter = keep it): "));
       break;
 
@@ -356,13 +357,13 @@ static void draw() {
       char hour[8];
       snprintf(hour, sizeof(hour), "%02u:00", cfg.updateHour);
       Serial.println(F(" Updates"));
-      Serial.printf("   Firmware   %s\n   Time now   %s\n   Last       %s\n", FW_VERSION, localTimeText().c_str(), updateLastResult().c_str());
+      Serial.printf_P(PSTR("   Firmware   %s\n   Time now   %s\n   Last       %s\n"), FW_VERSION, localTimeText().c_str(), updateLastResult().c_str());
       item(1, String("Automatic daily update: ") + onOff(cfg.autoUpdate) + " (switch)");
       item(2, String("Update hour: ") + hour);
-      item(3, "Time zone: " + tzLabel());
-      item(4, "Update now");
-      item(5, "Check versions: install a newer one, or go back to an older one");
-      item(0, "Back");
+      item(3, String(F("Time zone: ")) + tzLabel());
+      item(4, F("Update now"));
+      item(5, F("Check versions: install a newer one, or go back to an older one"));
+      item(0, F("Back"));
       Serial.print(F("Choose: "));
       break;
     }
@@ -376,34 +377,34 @@ static void draw() {
       String err;
       verCount = updateReleases(vers, MAX_VERS, err);
       if (!verCount) {
-        Serial.printf("  Could not list the releases: %s\n", err.c_str());
+        Serial.printf_P(PSTR("  Could not list the releases: %s\n"), err.c_str());
         menu = M_UPD;
         draw();
         return;
       }
       uint8_t newer = 0;
       for (uint8_t i = 0; i < verCount; i++) if (compareVersions(vers[i].tag, FW_VERSION) > 0) newer++;
-      Serial.printf(" Installed %s. %s\n", FW_VERSION, newer ? (String(newer) + (newer == 1 ? " newer version." : " newer versions.")).c_str()
+      Serial.printf_P(PSTR(" Installed %s. %s\n"), FW_VERSION, newer ? (String(newer) + (newer == 1 ? " newer version." : " newer versions.")).c_str()
                                                               : "It's the latest.");
       for (uint8_t i = 0; i < verCount; i++) {
         int c = compareVersions(vers[i].tag, FW_VERSION);
-        Serial.printf(" %2u  %-8s %-10s %s%s\n", i + 1, vers[i].tag.c_str(), vers[i].date.c_str(),
+        Serial.printf_P(PSTR(" %2u  %-8s %-10s %s%s\n"), i + 1, vers[i].tag.c_str(), vers[i].date.c_str(),
                       c > 0 ? "newer" : c < 0 ? "older (go back)" : "installed", vers[i].bin ? "" : ", no HealthMon.bin");
       }
-      item(0, "Back");
+      item(0, F("Back"));
       Serial.print(F("Choose a version to install: "));
       break;
     }
 
     case A_VER_YES:
-      Serial.printf("Go back from %s to the older %s? Settings are kept; ones added since are ignored by it.%s Type YES: ",
+      Serial.printf_P(PSTR("Go back from %s to the older %s? Settings are kept; ones added since are ignored by it.%s Type YES: "),
                     FW_VERSION, vers[verPick].tag.c_str(),
                     compareVersions(vers[verPick].tag, "2.0.0") < 0 ? " Before 2.0.0 only the wired pins are driven (a soldered D1 mini stays dark)." : "");
       break;
 
     case A_TZ:
       for (uint8_t i = 0; i < TZ_COUNT; i++) item(i + 1, TZ_OPTIONS[i].label);
-      item(0, "Back");
+      item(0, F("Back"));
       Serial.print(F("Choose a time zone: "));
       break;
 
@@ -468,7 +469,7 @@ static void finishDevice() {
     cfg.dev[devIdx].enabled = true;
     adding = false;
     save();
-    Serial.printf("  Added %s (%s), monitored.\n", cfg.dev[devIdx].name.c_str(), checkKindName(cfg.dev[devIdx].kind));
+    Serial.printf_P(PSTR("  Added %s (%s), monitored.\n"), cfg.dev[devIdx].name.c_str(), checkKindName(cfg.dev[devIdx].kind));
     go(M_DEVS);
     return;
   }
@@ -495,7 +496,7 @@ static void handle(String in) {
         case 5: go(M_DISPLAY); return;
         case 6: go(M_UPD); return;
         case 7: checkAll(); draw(); return;
-        case 8: consoleLog = !consoleLog; Serial.printf("  Live check log %s.\n", onOff(consoleLog)); draw(); return;
+        case 8: consoleLog = !consoleLog; Serial.printf_P(PSTR("  Live check log %s.\n"), onOff(consoleLog)); draw(); return;
         case 9:
           if (consoleInPortal) { Serial.println(F("  It's already open: join it and go to http://192.168.4.1")); draw(); }
           else { Serial.println(F("  Opening the setup hotspot...")); consoleWantsPortal = true; }
@@ -569,7 +570,7 @@ static void handle(String in) {
       if (t == "a" || t == "A") {
         devIdx = -1;
         for (uint8_t i = 0; i < MAX_DEVICES && devIdx < 0; i++) if (cfg.dev[i].url.isEmpty()) devIdx = i;
-        if (devIdx < 0) { Serial.printf("  All %u places are in use. Remove one first.\n", MAX_DEVICES); draw(); return; }
+        if (devIdx < 0) { Serial.printf_P(PSTR("  All %u places are in use. Remove one first.\n"), MAX_DEVICES); draw(); return; }
         adding = true;
         go(A_DEV_URL);
         return;
@@ -591,12 +592,12 @@ static void handle(String in) {
       if (num && n == 6) {
         String detail;
         Status s = checkDevice(cfg.dev[devIdx], detail);
-        Serial.printf("  %s: %s\n", statusName(s), detail.c_str());
+        Serial.printf_P(PSTR("  %s: %s\n"), statusName(s), detail.c_str());
         draw();
         return;
       }
       if (num && n == 7) {
-        Serial.printf("  Removed %s.\n", cfg.dev[devIdx].name.c_str());
+        Serial.printf_P(PSTR("  Removed %s.\n"), cfg.dev[devIdx].name.c_str());
         silenceEnd();                               // the list changed
         cfg.dev[devIdx] = Device();
         lastStatus[devIdx] = ST_UNKNOWN;
@@ -620,7 +621,7 @@ static void handle(String in) {
     case A_DEV_NAME:
       t.replace("|", "");
       if (adding) {
-        cfg.dev[devIdx].name = t.length() ? t.substring(0, 24) : "Device " + String(devIdx + 1);
+        cfg.dev[devIdx].name = t.length() ? t.substring(0, 24) : String(F("Device ")) + String(devIdx + 1);
         go(A_DEV_KIND);
         return;
       }
@@ -733,7 +734,7 @@ static void handle(String in) {
       if (num && n == 1) { cfg.autoUpdate = !cfg.autoUpdate; save(); draw(); return; }
       if (num && n == 2) { go(A_HOUR); return; }
       if (num && n == 3) { go(A_TZ); return; }
-      if (num && n == 4) { Serial.println(F("  Checking GitHub...")); Serial.println("  " + updateNow()); draw(); return; }
+      if (num && n == 4) { Serial.println(F("  Checking GitHub...")); Serial.println(String(F("  ")) + updateNow()); draw(); return; }
       if (num && n == 5) { go(M_VERSIONS); return; }
       bad(); return;
 
@@ -744,15 +745,15 @@ static void handle(String in) {
       if (compareVersions(vers[verPick].tag, FW_VERSION) == 0) { Serial.println(F("  That one is installed.")); Serial.print(F("Choose a version to install: ")); return; }
       if (!vers[verPick].bin) { Serial.println(F("  That release has no HealthMon.bin.")); Serial.print(F("Choose a version to install: ")); return; }
       if (compareVersions(vers[verPick].tag, FW_VERSION) < 0) { go(A_VER_YES); return; }
-      Serial.printf("  Installing %s. The board restarts when it's done...\n", vers[verPick].tag.c_str());
-      Serial.println("  " + updateTo(vers[verPick].tag));
+      Serial.printf_P(PSTR("  Installing %s. The board restarts when it's done...\n"), vers[verPick].tag.c_str());
+      Serial.println(String(F("  ")) + updateTo(vers[verPick].tag));
       go(M_UPD);
       return;
 
     case A_VER_YES:
       if (t == "YES") {
-        Serial.printf("  Installing %s. The board restarts when it's done...\n", vers[verPick].tag.c_str());
-        Serial.println("  " + updateTo(vers[verPick].tag));
+        Serial.printf_P(PSTR("  Installing %s. The board restarts when it's done...\n"), vers[verPick].tag.c_str());
+        Serial.println(String(F("  ")) + updateTo(vers[verPick].tag));
       } else {
         Serial.println(F("  Nothing installed."));
       }
@@ -787,7 +788,7 @@ static void handle(String in) {
       }
       if (num && n == 7) { showErrors(); draw(); return; }
       if (num && n == 8) { go(A_TAP_MIN); return; }
-      if (num && n == 9) { tapLog = !tapLog; Serial.printf("  Live knock log %s.\n", onOff(tapLog)); draw(); return; }
+      if (num && n == 9) { tapLog = !tapLog; Serial.printf_P(PSTR("  Live knock log %s.\n"), onOff(tapLog)); draw(); return; }
       bad(); return;
 
     case A_TAP_MIN:

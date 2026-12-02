@@ -76,12 +76,12 @@ static bool latestTag(String& tag, String& err) {
   String location = http.header("Location");
   http.end();
   if (code <= 0) {
-    err = "GitHub did not answer (" + HTTPClient::errorToString(code) + ")";
+    err = String(F("GitHub did not answer (")) + HTTPClient::errorToString(code) + ")";
     return false;
   }
   int at = location.lastIndexOf("/tag/");
   if ((code != 301 && code != 302) || at < 0) {
-    err = "no release found (HTTP " + String(code) + ")";
+    err = String(F("no release found (HTTP ")) + String(code) + ")";
     return false;
   }
   tag = location.substring(at + 5);
@@ -139,7 +139,23 @@ struct ReleaseScanner {
 };
 constexpr const char* ReleaseScanner::KEYS[4];
 
+static uint8_t readReleases(Release out[], uint8_t max, String& err);
+
 uint8_t updateReleases(Release out[], uint8_t max, String& err) {
+  uint8_t n = readReleases(out, max, err);
+  if (!n) {
+    setResult(String(F("Check failed: ")) + err);
+  } else {
+    String latest = out[0].tag;
+    int c = compareVersions(latest, FW_VERSION);
+    setResult(String(F("Checked at ")) + localTimeText() + F(": latest release ") + latest +
+              (c > 0 ? F(", newer than the installed ") : c == 0 ? F(", the one installed") : F(", older than the installed ")) +
+              (c == 0 ? "" : FW_VERSION));
+  }
+  return n;
+}
+
+static uint8_t readReleases(Release out[], uint8_t max, String& err) {
   if (WiFi.status() != WL_CONNECTED) { err = "Not connected to Wi-Fi"; return 0; }
   QuietTls client;
   HTTPClient http;
@@ -153,7 +169,7 @@ uint8_t updateReleases(Release out[], uint8_t max, String& err) {
   http.addHeader("Accept", "application/vnd.github+json");
   int code = http.GET();
   if (code != 200) {
-    err = code > 0 ? "GitHub answered HTTP " + String(code) : "GitHub did not answer (" + HTTPClient::errorToString(code) + ")";
+    err = code > 0 ? String(F("GitHub answered HTTP ")) + String(code) : String(F("GitHub did not answer (")) + HTTPClient::errorToString(code) + ")";
     http.end();
     return 0;
   }
@@ -207,8 +223,8 @@ static bool validTag(const String& tag) {
 
 String updateTo(const String& tag) {
   if (WiFi.status() != WL_CONNECTED) return setResult("Not connected to Wi-Fi");
-  if (!validTag(tag)) return setResult("Not a release: " + tag);
-  Serial.printf("update: installing %s over %s\n", tag.c_str(), FW_VERSION);
+  if (!validTag(tag)) return setResult(String(F("Not a release: ")) + tag);
+  Serial.printf_P(PSTR("update: installing %s over %s\n"), tag.c_str(), FW_VERSION);
   displayShow(ARROW_DOWN);
   QuietTls client;
   ESPhttpUpdate.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
@@ -216,14 +232,14 @@ String updateTo(const String& tag) {
   String url = "https://github.com/" UPDATE_REPO "/releases/download/" + tag + "/" UPDATE_ASSET;
   t_httpUpdate_return r = ESPhttpUpdate.update(client, url, FW_VERSION);
   // On success the board restarts inside update() and never gets here.
-  if (r == HTTP_UPDATE_NO_UPDATES) return setResult("No update offered for " + tag);
-  return setResult("Installing " + tag + " failed: " + ESPhttpUpdate.getLastErrorString());
+  if (r == HTTP_UPDATE_NO_UPDATES) return setResult(String(F("No update offered for ")) + tag);
+  return setResult(String(F("Installing ")) + tag + " failed: " + ESPhttpUpdate.getLastErrorString());
 }
 
 String updateNow() {
   if (WiFi.status() != WL_CONNECTED) return setResult("Not connected to Wi-Fi");
   String tag, err;
-  if (!latestTag(tag, err)) return setResult("Update check failed: " + err);
+  if (!latestTag(tag, err)) return setResult(String(F("Update check failed: ")) + err);
   if (compareVersions(tag, FW_VERSION) <= 0) {
     return setResult("Up to date (" FW_VERSION ", latest " + tag + ") at " + localTimeText());
   }
@@ -241,6 +257,6 @@ void updateLoop() {
   if (t.tm_hour == cfg.updateHour && t.tm_yday != doneDay) {
     doneDay = t.tm_yday;                          // once a day, at the chosen hour
     String r = updateNow();
-    if (consoleLog) Serial.printf("\n[update] %s\n", r.c_str());
+    if (consoleLog) Serial.printf_P(PSTR("\n[update] %s\n"), r.c_str());
   }
 }

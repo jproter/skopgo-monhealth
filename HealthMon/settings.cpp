@@ -120,7 +120,7 @@ bool frameFromHex(const String& hex, uint8_t f[8]) {
 // ---------------------------------------------------------------- load and save
 void settingsDefaults() {
   cfg = Settings();
-  cfg.apSsid = "HealthMon-" + boardTag();
+  cfg.apSsid = String(F("HealthMon-")) + boardTag();
   cfg.apPass = "healthmon";
   cfg.tz = TZ_OPTIONS[0].posix;
   for (uint8_t k = 0; k < IND_COUNT; k++) indicationDefault(k, cfg.ind[k]);
