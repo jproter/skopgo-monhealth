@@ -211,7 +211,7 @@ The sign-in screen also explains the RST button and, with a tap sensor fitted, w
 | Devices | Up to 10, each with a name, URL, check type, slow limit (web pages) and an on/off switch. Add and remove. |
 | Network | The Wi-Fi to join, picked from a scan or typed in, and the setup hotspot's name and password. |
 | Display | Brightness (0–15), image rotation (0°, 90°, 180° or −90°), seconds between checks, the display test, and the tap sensor and silence rules. |
-| Updates | Automatic daily update, its hour and time zone, **Update now**, and installing a `.bin` file. |
+| Updates | Automatic daily update, its hour and time zone, **Update now**, **Check now** (every release: install a newer one or go back to an older one), and installing a `.bin` file. |
 | Access | Changing the password, signing out. |
 | System | Board details, the wiring, the RST guide, **Restart** and **Factory reset** (type `ERASE` to confirm). |
 
@@ -258,7 +258,7 @@ Choose:
 | 3 Setup hotspot | Its name and password |
 | 4 Monitored devices | List with on/off, last result and check type; `a` adds one (URL, name, check type, slow limit); a number opens it to rename, change the URL or check type or slow limit, switch monitoring, check it, or remove it |
 | 5 Display | Brightness (0–15), seconds between checks, image rotation, wiring, display test |
-| 6 Updates | Automatic daily update on/off, its hour, the time zone, update now |
+| 6 Updates | Automatic daily update on/off, its hour, the time zone, update now, check versions (install one, or go back to an older one) |
 | 7 Check devices now | Asks every saved device and prints each answer |
 | 8 Live check log | Prints each device's answer at every check (off by default, so the menu stays readable) |
 | 9 Open the setup hotspot now | Same as pressing RST twice |
@@ -279,6 +279,17 @@ Devices update from the releases of this repository (`jproter/skopgo-monhealth`)
 3. flashes it and restarts.
 
 The same `HealthMon.bin` runs on the D1 mini and the NodeMCU: both have 4 MB of flash and the same pins. Each board's wiring comes from its settings.
+
+### By hand: picking a version, or going back
+
+On the settings page, **Updates**:
+
+- **Update now** installs the latest release if it's newer. The page dims and says *Updating…* until it's done: the board restarts into the new version (the page reloads, and you sign in again), or the page shows why not, such as *Up to date*.
+- **Check now** lists every release on GitHub: the newer ones, the installed one, and the older ones, each with its date and a link to its release notes. Pick one and **Install** it, or pick an older one and **Go back** to it (downgrade). Going back asks for a confirmation and says what changes: settings are kept, but ones added after that version are ignored by it until you update again. Before 2.1.0 there's no tap sensor; before 2.0.0 the page has no password and only the wired pins are driven, so the display of a soldered D1 mini stays dark.
+
+The serial menu has the same list: 6 → 5. Going back there asks you to type `YES`.
+
+The daily automatic update only ever moves forward: after going back, it installs the latest release again at its hour. Switch off **Automatic daily update** to stay on an older version.
 
 To publish a new version:
 

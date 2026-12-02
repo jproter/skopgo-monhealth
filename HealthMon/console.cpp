@@ -17,6 +17,7 @@ enum Menu : uint8_t {
   M_UPD, A_HOUR, A_TZ,
   A_FACTORY, A_WEBPASS,
   M_TAPS, A_QUIET_MIN, A_TAP_MIN,
+  M_VERSIONS, A_VER_YES,
 };
 
 static Menu menu = M_MAIN;
@@ -28,6 +29,11 @@ static bool passIsNew = false;         // A_PASS right after choosing a network:
 static const uint8_t MAX_SCAN = 15;
 static String scanned[MAX_SCAN];
 static uint8_t scanCount = 0;
+
+static const uint8_t MAX_VERS = 12;
+static Release vers[MAX_VERS];
+static uint8_t verCount = 0;
+static int8_t verPick = -1;
 
 static const char* RULE = "----------------------------------------------";
 
@@ -324,6 +330,7 @@ static void draw() {
       item(2, String("Update hour: ") + hour);
       item(3, "Time zone: " + tzLabel());
       item(4, "Update now");
+      item(5, "Check versions: install a newer one, or go back to an older one");
       item(0, "Back");
       Serial.print(F("Choose: "));
       break;
@@ -331,6 +338,36 @@ static void draw() {
 
     case A_HOUR:
       Serial.print(F("Hour of the daily update, 0 to 23: "));
+      break;
+
+    case M_VERSIONS: {
+      Serial.println(F(" Checking GitHub..."));
+      String err;
+      verCount = updateReleases(vers, MAX_VERS, err);
+      if (!verCount) {
+        Serial.printf("  Could not list the releases: %s\n", err.c_str());
+        menu = M_UPD;
+        draw();
+        return;
+      }
+      uint8_t newer = 0;
+      for (uint8_t i = 0; i < verCount; i++) if (compareVersions(vers[i].tag, FW_VERSION) > 0) newer++;
+      Serial.printf(" Installed %s. %s\n", FW_VERSION, newer ? (String(newer) + (newer == 1 ? " newer version." : " newer versions.")).c_str()
+                                                              : "It's the latest.");
+      for (uint8_t i = 0; i < verCount; i++) {
+        int c = compareVersions(vers[i].tag, FW_VERSION);
+        Serial.printf(" %2u  %-8s %-10s %s%s\n", i + 1, vers[i].tag.c_str(), vers[i].date.c_str(),
+                      c > 0 ? "newer" : c < 0 ? "older (go back)" : "installed", vers[i].bin ? "" : ", no HealthMon.bin");
+      }
+      item(0, "Back");
+      Serial.print(F("Choose a version to install: "));
+      break;
+    }
+
+    case A_VER_YES:
+      Serial.printf("Go back from %s to the older %s? Settings are kept; ones added since are ignored by it.%s Type YES: ",
+                    FW_VERSION, vers[verPick].tag.c_str(),
+                    compareVersions(vers[verPick].tag, "2.0.0") < 0 ? " Before 2.0.0 only the wired pins are driven (a soldered D1 mini stays dark)." : "");
       break;
 
     case A_TZ:
@@ -633,7 +670,30 @@ static void handle(String in) {
       if (num && n == 2) { go(A_HOUR); return; }
       if (num && n == 3) { go(A_TZ); return; }
       if (num && n == 4) { Serial.println(F("  Checking GitHub...")); Serial.println("  " + updateNow()); draw(); return; }
+      if (num && n == 5) { go(M_VERSIONS); return; }
       bad(); return;
+
+    case M_VERSIONS:
+      if (t.isEmpty() || (num && n == 0)) { go(M_UPD); return; }
+      if (!num || n < 1 || n > verCount) { Serial.println(F("  Not an option.")); Serial.print(F("Choose a version to install: ")); return; }
+      verPick = n - 1;
+      if (compareVersions(vers[verPick].tag, FW_VERSION) == 0) { Serial.println(F("  That one is installed.")); Serial.print(F("Choose a version to install: ")); return; }
+      if (!vers[verPick].bin) { Serial.println(F("  That release has no HealthMon.bin.")); Serial.print(F("Choose a version to install: ")); return; }
+      if (compareVersions(vers[verPick].tag, FW_VERSION) < 0) { go(A_VER_YES); return; }
+      Serial.printf("  Installing %s. The board restarts when it's done...\n", vers[verPick].tag.c_str());
+      Serial.println("  " + updateTo(vers[verPick].tag));
+      go(M_UPD);
+      return;
+
+    case A_VER_YES:
+      if (t == "YES") {
+        Serial.printf("  Installing %s. The board restarts when it's done...\n", vers[verPick].tag.c_str());
+        Serial.println("  " + updateTo(vers[verPick].tag));
+      } else {
+        Serial.println(F("  Nothing installed."));
+      }
+      go(M_UPD);
+      return;
 
     case A_HOUR:
       if (t.isEmpty()) { go(M_UPD); return; }

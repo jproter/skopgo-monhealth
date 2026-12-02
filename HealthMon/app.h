@@ -95,6 +95,11 @@ void   timeSetup();                    // NTP + time zone, for the scheduled upd
 void   updateLoop();                   // call often: runs the daily check at cfg.updateHour
 String updateNow();                    // check GitHub; install and restart if newer. Returns what happened.
 String updateLastResult();
+uint16_t updateResultSeq();            // goes up with every new result
+struct Release { String tag; String date; bool bin = false; bool pre = false; };   // date: YYYY-MM-DD
+uint8_t updateReleases(Release out[], uint8_t max, String& err);   // GitHub's releases, newest version first
+String updateTo(const String& tag);    // install release tag (newer or older); restarts on success, else the error
+int    compareVersions(String a, String b);   // "v2.1.0" vs "2.0.1": -1, 0 or 1
 String localTimeText();
 
 // ---------------------------------------------------------------- settings page (portal.cpp)

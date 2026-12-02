@@ -3,6 +3,9 @@
 // The latest release is found from the redirect of github.com/<repo>/releases/latest (…/tag/vX.Y.Z), so no API
 // call or JSON is needed. When it is newer than FW_VERSION, its HealthMon.bin is flashed and the board restarts.
 // Settings in LittleFS are kept.
+//
+// "Check now" on the page lists every release instead (GitHub's releases API, read as it streams in: only a few
+// keys are picked out, nothing is kept whole), so any one can be installed: a newer one, or an older one to go back.
 #include <ESP8266WiFi.h>
 #include <ESP8266HTTPClient.h>
 #include <ESP8266httpUpdate.h>
@@ -10,9 +13,17 @@
 #include <time.h>
 #include "app.h"
 
-static String lastResult = "No check yet";
+static String result = "No check yet";
+static uint16_t resultSeq = 0;                   // goes up with every new result, so the page sees it change
 
-String updateLastResult() { return lastResult; }
+static String setResult(const String& r) {
+  result = r;
+  resultSeq++;
+  return r;
+}
+
+String updateLastResult() { return result; }
+uint16_t updateResultSeq() { return resultSeq; }
 
 void timeSetup() {
   configTime(cfg.tz.c_str(), "pool.ntp.org", "time.nist.gov");
@@ -33,8 +44,10 @@ String localTimeText() {
   return b;
 }
 
-// "1.2.10" -> comparable parts; anything missing counts as 0.
-static int compareVersions(const String& a, const String& b) {
+// "1.2.10" -> comparable parts; anything missing counts as 0. A leading "v" is skipped.
+int compareVersions(String a, String b) {
+  if (a.startsWith("v")) a.remove(0, 1);
+  if (b.startsWith("v")) b.remove(0, 1);
   int ia = 0, ib = 0;
   for (int part = 0; part < 3; part++) {
     long va = 0, vb = 0;
@@ -76,15 +89,127 @@ static bool latestTag(String& tag, String& err) {
   return true;
 }
 
-String updateNow() {
-  if (WiFi.status() != WL_CONNECTED) return lastResult = "Not connected to Wi-Fi";
-  String tag, err;
-  if (!latestTag(tag, err)) return lastResult = "Update check failed: " + err;
-  String latest = tag.startsWith("v") ? tag.substring(1) : tag;
-  if (compareVersions(latest, FW_VERSION) <= 0) {
-    return lastResult = "Up to date (" FW_VERSION ", latest " + tag + ") at " + localTimeText();
-  }
+// ---------------------------------------------------------------- the list of releases
+// Picks "tag_name", "prerelease", "published_at" and "browser_download_url" out of the API's JSON as it arrives.
+struct ReleaseScanner {
+  Release* out;
+  uint8_t max, count = 0;
+  char win[28] = {0};                            // the last characters seen (outside a value being read)
+  uint8_t key = 0;                               // 0 = none; else which key's value comes next
+  bool inValue = false;
+  String val;
 
+  static constexpr const char* KEYS[4] = {"\"tag_name\"", "\"prerelease\"", "\"published_at\"", "\"browser_download_url\""};
+
+  void push(char c) {
+    memmove(win, win + 1, sizeof(win) - 2);
+    win[sizeof(win) - 2] = c;
+  }
+  bool endsWith(const char* k) {
+    size_t n = strlen(k), w = sizeof(win) - 1;
+    return n <= w && memcmp(win + w - n, k, n) == 0;
+  }
+  void done(const String& v) {
+    if (key == 1) {                               // a new release starts at its tag
+      if (count < max) { out[count] = Release(); out[count].tag = v; count++; }
+      else key = 0;
+    } else if (count && count <= max) {
+      Release& r = out[count - 1];
+      if (key == 2) r.pre = v.startsWith("t");
+      else if (key == 3) r.date = v.substring(0, 10);
+      else if (key == 4 && v.endsWith("/" UPDATE_ASSET)) r.bin = true;
+    }
+    key = 0;
+  }
+  void feed(char c) {
+    if (inValue) {
+      if (c == '"') { inValue = false; done(val); val = ""; }
+      else if (val.length() < 200) val += c;
+      return;
+    }
+    if (key) {                                    // between a key and its value
+      if (c == ' ' || c == ':' || c == '\n' || c == '\r' || c == '\t') return;
+      if (c == '"') { inValue = true; val = ""; return; }
+      done(String(c));                            // true / false / null: the first letter is enough
+      return;
+    }
+    push(c);
+    for (uint8_t k = 0; k < 4; k++)
+      if (endsWith(KEYS[k])) { key = k + 1; memset(win, 0, sizeof(win)); break; }
+  }
+};
+constexpr const char* ReleaseScanner::KEYS[4];
+
+uint8_t updateReleases(Release out[], uint8_t max, String& err) {
+  if (WiFi.status() != WL_CONNECTED) { err = "Not connected to Wi-Fi"; return 0; }
+  BearSSL::WiFiClientSecure client;
+  client.setInsecure();
+  HTTPClient http;
+  http.setTimeout(10000);
+  http.useHTTP10(true);                          // no chunked answer: the stream is the JSON itself
+  http.setUserAgent("skopgo-monhealth/" FW_VERSION);
+  if (!http.begin(client, "https://api.github.com/repos/" UPDATE_REPO "/releases?per_page=" + String(max))) {
+    err = "could not start the request";
+    return 0;
+  }
+  http.addHeader("Accept", "application/vnd.github+json");
+  int code = http.GET();
+  if (code != 200) {
+    err = code > 0 ? "GitHub answered HTTP " + String(code) : "GitHub did not answer (" + HTTPClient::errorToString(code) + ")";
+    http.end();
+    return 0;
+  }
+  ReleaseScanner sc;
+  sc.out = out;
+  sc.max = max;
+  WiFiClient* st = http.getStreamPtr();
+  uint8_t buf[256];
+  uint32_t lastData = millis();
+  while (millis() - lastData < 8000) {
+    int n = st->available();
+    if (n <= 0) {
+      if (!http.connected()) break;
+      delay(2);
+      continue;
+    }
+    n = st->readBytes(buf, n < (int)sizeof(buf) ? n : sizeof(buf));
+    for (int i = 0; i < n; i++) sc.feed(buf[i]);
+    lastData = millis();
+  }
+  http.end();
+  // The list can lag a few minutes behind a new release; the "latest" link doesn't.
+  String latest, e2;
+  if (latestTag(latest, e2)) {
+    bool listed = false;
+    for (uint8_t i = 0; i < sc.count; i++) listed |= out[i].tag == latest;
+    if (!listed) {
+      uint8_t at = sc.count < max ? sc.count++ : max - 1;   // full: it takes the place of the oldest
+      out[at] = Release();
+      out[at].tag = latest;
+      out[at].bin = true;                        // every release made by the workflow carries the .bin
+    }
+  }
+  // Newest first, by version.
+  for (uint8_t i = 1; i < sc.count; i++)
+    for (uint8_t j = i; j > 0 && compareVersions(out[j].tag, out[j - 1].tag) > 0; j--) std::swap(out[j], out[j - 1]);
+  if (!sc.count) err = "no releases found";
+  return sc.count;
+}
+
+// ---------------------------------------------------------------- installing
+static bool validTag(const String& tag) {
+  if (tag.length() < 6 || tag.length() > 16 || tag[0] != 'v') return false;
+  uint8_t dots = 0;
+  for (size_t i = 1; i < tag.length(); i++) {
+    if (tag[i] == '.') { if (tag[i - 1] == '.' || tag[i - 1] == 'v') return false; dots++; }
+    else if (!isDigit(tag[i])) return false;
+  }
+  return dots == 2 && tag[tag.length() - 1] != '.';
+}
+
+String updateTo(const String& tag) {
+  if (WiFi.status() != WL_CONNECTED) return setResult("Not connected to Wi-Fi");
+  if (!validTag(tag)) return setResult("Not a release: " + tag);
   Serial.printf("update: installing %s over %s\n", tag.c_str(), FW_VERSION);
   displayShow(ARROW_DOWN);
   BearSSL::WiFiClientSecure client;
@@ -94,8 +219,18 @@ String updateNow() {
   String url = "https://github.com/" UPDATE_REPO "/releases/download/" + tag + "/" UPDATE_ASSET;
   t_httpUpdate_return r = ESPhttpUpdate.update(client, url, FW_VERSION);
   // On success the board restarts inside update() and never gets here.
-  if (r == HTTP_UPDATE_NO_UPDATES) return lastResult = "No update offered for " + tag;
-  return lastResult = "Update to " + tag + " failed: " + ESPhttpUpdate.getLastErrorString();
+  if (r == HTTP_UPDATE_NO_UPDATES) return setResult("No update offered for " + tag);
+  return setResult("Installing " + tag + " failed: " + ESPhttpUpdate.getLastErrorString());
+}
+
+String updateNow() {
+  if (WiFi.status() != WL_CONNECTED) return setResult("Not connected to Wi-Fi");
+  String tag, err;
+  if (!latestTag(tag, err)) return setResult("Update check failed: " + err);
+  if (compareVersions(tag, FW_VERSION) <= 0) {
+    return setResult("Up to date (" FW_VERSION ", latest " + tag + ") at " + localTimeText());
+  }
+  return updateTo(tag);
 }
 
 void updateLoop() {

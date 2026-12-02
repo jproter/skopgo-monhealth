@@ -25,6 +25,7 @@ static PortalReason portalWhy = PORTAL_ASKED;
 static uint32_t lastHit = 0;
 static bool pendingUpdate = false, pendingRestart = false, pendingFactory = false, pendingTest = false;
 static uint32_t pendingAt = 0;
+static String pendingInstall;           // a release chosen on the page, installed from webPoll
 bool consoleInPortal = false;
 
 static const uint32_t IDLE_RESTART_MS  = 10UL * 60UL * 1000UL;  // hotspot with no page use for 10 min: restart
@@ -290,6 +291,9 @@ static String stateJson() {
   j += js(cfg.tz);
   j += F(",\"last\":");
   j += js(updateLastResult());
+  j += F(",\"seq\":");
+  j += updateResultSeq();
+  j += F(",\"repo\":\"" UPDATE_REPO "\"");
   j += F("},\"tzs\":[");
   for (uint8_t i = 0; i < TZ_COUNT; i++) {
     if (i) j += ',';
@@ -584,6 +588,44 @@ static void handleUpdateNow() {
   ok(F("Checking GitHub. If a newer release exists it's installed and the board restarts."));
 }
 
+// Every release on GitHub, newest version first, so one can be picked: newer, or older to go back.
+static void handleReleases() {
+  if (!guard()) return;
+  Release r[12];
+  String err;
+  uint8_t n = updateReleases(r, 12, err);
+  if (!n) { fail(502, "Could not list the releases: " + err); return; }
+  String j = F("{\"ok\":true,\"current\":\"" FW_VERSION "\",\"releases\":[");
+  for (uint8_t i = 0; i < n; i++) {
+    if (i) j += ',';
+    j += F("{\"tag\":");
+    j += js(r[i].tag);
+    j += F(",\"date\":");
+    j += js(r[i].date);
+    j += F(",\"bin\":");
+    j += jb(r[i].bin);
+    j += F(",\"pre\":");
+    j += jb(r[i].pre);
+    j += F(",\"cmp\":");
+    j += compareVersions(r[i].tag, FW_VERSION);
+    j += '}';
+  }
+  j += F("]}");
+  sendJson(200, j);
+}
+
+static void handleInstall() {
+  if (!guard()) return;
+  if (WiFi.status() != WL_CONNECTED) { fail(400, F("Not connected to Wi-Fi.")); return; }
+  String tag = server.arg("tag");
+  tag.trim();
+  if (!tag.startsWith("v") || tag.length() > 16) { fail(400, F("Pick a version.")); return; }
+  if (compareVersions(tag, FW_VERSION) == 0) { fail(400, F("That version is already installed.")); return; }
+  pendingInstall = tag;
+  pendingAt = millis();
+  ok("Installing " + tag + ". The board restarts when it's done.");
+}
+
 static void handleRestart() {
   if (!guard()) return;
   pendingRestart = true;
@@ -676,6 +718,8 @@ void webBegin(bool setupHotspot) {
     server.on("/api/show-ip", HTTP_POST, handleShowIp);
     server.on("/api/display-test", HTTP_POST, handleDisplayTest);
     server.on("/api/update-now", HTTP_POST, handleUpdateNow);
+    server.on("/api/releases", HTTP_GET, handleReleases);
+    server.on("/api/install", HTTP_POST, handleInstall);
     server.on("/api/restart", HTTP_POST, handleRestart);
     server.on("/api/factory", HTTP_POST, handleFactory);
     server.on("/api/firmware", HTTP_POST, firmwareDone, firmwareUpload);
@@ -698,6 +742,11 @@ void webPoll() {
   if (pendingUpdate && now - pendingAt > 500) {
     pendingUpdate = false;
     Serial.println(updateNow());                            // restarts the board when it installs
+  }
+  if (pendingInstall.length() && now - pendingAt > 500) {
+    String tag = pendingInstall;
+    pendingInstall = "";
+    Serial.println(updateTo(tag));                          // restarts the board when it installs
   }
   if (pendingTest && now - pendingAt > 300) {
     pendingTest = false;

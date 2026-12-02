@@ -139,6 +139,10 @@ dialog::backdrop{background:rgba(10,15,30,.5)}
 .dlg{padding:24px}.dlg p{margin-top:8px;color:var(--muted);font-size:14px}.dlg input{margin-top:14px}.dlg .actions{justify-content:flex-end}
 #over{position:fixed;inset:0;background:var(--bg);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;z-index:60;text-align:center;padding:24px}
 #over .spin{width:34px;height:34px;border-width:3px;color:var(--accent)}
+#over.dim{background:rgba(8,12,20,.62);color:#fff;-webkit-backdrop-filter:blur(3px);backdrop-filter:blur(3px)}#over.dim .muted{color:#d5dbe6;max-width:440px}#over.dim .spin{color:#fff}
+.item.ver{cursor:pointer}.item.ver input{margin:0;accent-color:var(--accent)}.item.ver.off{opacity:.55;cursor:default}
+.item.ver .t{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.vsep{padding:8px 16px;font-size:12px;font-weight:650;color:var(--muted);background:var(--soft);border-top:1px solid var(--line)}.vsep:first-child{border-top:0}
 </style>
 </head>
 <body>
@@ -313,7 +317,13 @@ dialog::backdrop{background:rgba(10,15,30,.5)}
   <section id="p-updates" hidden>
    <div class="ph"><h1>Updates</h1><p class="muted">New versions come from the project's GitHub releases. Settings are kept.</p></div>
    <div class="card">
-    <div class="head"><div><h2>Firmware <span id="uFw"></span></h2><p class="muted small" id="uLast"></p></div><button class="btn" id="bUpNow">Update now</button></div>
+    <div class="head"><div><h2>Firmware <span id="uFw"></span></h2><p class="muted small" id="uLast"></p></div><div class="actions" style="margin-top:0"><button class="btn" id="bCheckVer">Check now</button><button class="btn primary" id="bUpNow">Update now</button></div></div>
+    <div id="uVers" hidden style="margin-bottom:18px">
+     <p class="small" id="uSum" style="margin-bottom:10px"></p>
+     <div class="list" id="uList"></div>
+     <p class="hint" id="uWarn"></p>
+     <div class="actions"><button class="btn primary" id="bInstall" disabled>Pick a version</button></div>
+    </div>
     <div class="grid">
      <div class="trow"><div><b>Automatic daily update</b><p class="muted small">Installs a newer release once a day.</p></div><label class="switch"><input type="checkbox" id="uAuto"><span></span></label></div>
      <div class="grid g2"><div class="field"><label class="lbl" for="uHour">At</label><select id="uHour"></select></div><div class="field"><label class="lbl" for="uTz">Time zone</label><select id="uTz"></select></div></div>
@@ -388,7 +398,32 @@ function toast(m,bad){const t=$('#toast');t.textContent=m;t.className='show'+(ba
 async function busy(btn,fn){if(btn.disabled)return;const h=btn.innerHTML;btn.disabled=true;btn.innerHTML='<span class="spin"></span>'+h;try{return await fn()}catch(e){if(e.code!=='login'&&e.code!=='set_password')toast(e.message,1)}finally{btn.disabled=false;btn.innerHTML=h}}
 function ask(t,p,okText,danger,word){return new Promise(res=>{const d=$('#dlg'),i=$('#dIn'),b=$('#dOk');$('#dT').textContent=t;$('#dP').textContent=p;i.hidden=!word;i.value='';i.placeholder=word?'Type '+word:'';b.textContent=okText;b.className='btn '+(danger?'danger':'primary');
  d.onclose=()=>res(d.returnValue==='ok');b.onclick=e=>{if(word&&i.value.trim().toUpperCase()!==word){e.preventDefault();i.focus()}};d.returnValue='';d.showModal();(word?i:b).focus()})}
-function over(t,p,ms){$('#oT').textContent=t;$('#oP').textContent=p;$('#over').hidden=false;if(ms)setTimeout(()=>location.reload(),ms)}
+function over(t,p,ms,dim){$('#oT').textContent=t;$('#oP').textContent=p;$('#over').classList.toggle('dim',!!dim);$('#over').hidden=false;if(ms)setTimeout(()=>location.reload(),ms)}
+const vc=(a,b)=>{const p=x=>String(x).replace(/^v/,'').split('.').map(Number),A=p(a),B=p(b);for(let i=0;i<3;i++){const x=A[i]||0,y=B[i]||0;if(x!==y)return x<y?-1:1}return 0};
+
+// The page dims while the board updates. It restarts on success (its sign-ins are lost: 401), or reports why not.
+async function updating(title,text,seq0){over(title,text,0,1);const t0=Date.now();
+ while(Date.now()-t0<300000){await new Promise(r=>setTimeout(r,3000));let r,j;
+  try{r=await fetch('/api/state',{headers:{'X-HM':'1'},cache:'no-store'})}catch(e){continue}
+  if(r.status===401){location.reload();return}
+  try{j=await r.json()}catch(e){continue}
+  if(j.ok&&j.updates.seq!==seq0){$('#over').hidden=true;S=j;common();FILL[cur]();toast(j.updates.last,!/^Up to date/.test(j.updates.last));return}}
+ location.reload()}
+
+let VERS=null;
+function versList(){const l=$('#uList'),rs=VERS.releases,cur0=S.fw,newer=rs.filter(r=>vc(r.tag,cur0)>0),older=rs.filter(r=>vc(r.tag,cur0)<0),inst=rs.find(r=>!vc(r.tag,cur0));
+ $('#uSum').innerHTML=newer.length?'<b>'+newer.length+(newer.length==1?' newer version: ':' newer versions: ')+newer.map(r=>H(r.tag)).join(', ')+'</b>. Pick one to install.':'<b>You have the latest version ('+H(cur0)+').</b> To go back, pick an older one.';
+ const row=r=>{const c=vc(r.tag,cur0),off=!c||!r.bin,pill=!c?'<span class="pill ok">Installed</span>':c>0?'<span class="pill ok">Newer</span>':'<span class="pill">Older</span>';
+  return`<label class="item ver${off?' off':''}"><input type="radio" name="ver" value="${H(r.tag)}"${off?' disabled':''}><div class="m"><div class="t">${H(r.tag)} ${pill}${r.pre?' <span class="pill alarm">Pre-release</span>':''}</div><div class="s">${r.date?H(r.date)+' · ':''}<a href="https://github.com/${S.updates.repo}/releases/tag/${encodeURIComponent(r.tag)}" target="_blank" rel="noopener">Release notes</a>${r.bin?'':' · no HealthMon.bin'}</div></div></label>`};
+ l.innerHTML=(newer.length?'<div class="vsep">Newer</div>'+newer.map(row).join(''):'')+(inst?'<div class="vsep">Installed</div>'+row(inst):'')+(older.length?'<div class="vsep">Older: go back (downgrade)</div>'+older.map(row).join(''):'');
+ $$('#uList input').forEach(i=>i.onchange=versPick);$('#uVers').hidden=false;versPick()}
+function versPick(){const i=$('#uList input:checked'),b=$('#bInstall'),w=$('#uWarn');if(!i){b.disabled=true;b.textContent='Pick a version';b.className='btn primary';w.textContent='';return}
+ const t=i.value,down=vc(t,S.fw)<0,soldered=S.wiring==0;b.disabled=false;b.textContent=(down?'Go back to ':'Install ')+t;b.className='btn '+(down?'danger':'primary');
+ const n=[];if(down){n.push('Settings are kept. Ones added after '+t+' are ignored by it, and work again once you update.');
+  if(vc(t,'2.1.0')<0)n.push('Before 2.1.0 there is no tap sensor.');
+  if(vc(t,'2.0.0')<0)n.push('Before 2.0.0 the page has no password'+(soldered?', and only the wired pins are driven: on this soldered D1 mini the display stays dark':'')+'.');
+  if(S.updates.auto)n.push('The automatic daily update will install the latest version again at its hour: switch it off below to stay on '+t+'.')}
+ w.textContent=n.join(' ')}
 function ago(s){if(s==null)return'';if(s<5)return'just now';if(s<120)return s+' s ago';if(s<7200)return Math.round(s/60)+' min ago';return Math.round(s/3600)+' h ago'}
 function upFor(s){const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return d?d+' d '+h+' h':h?h+' h '+m+' min':m+' min'}
 function sig(r){return r>-60?'Excellent':r>-70?'Good':r>-80?'Fair':'Weak'}
@@ -510,7 +545,13 @@ $('#bErrs').onclick=e=>busy(e.currentTarget,async()=>{await api('/api/show-error
 $('#bQuiet').onclick=e=>busy(e.currentTarget,async()=>{const r=await api('/api/silence',{action:S.quiet.on?'end':'start'});toast(r.message);await load()}).then(()=>{if(S)FILL.status()});
 $('#bTest').onclick=e=>busy(e.currentTarget,async()=>{const r=await api('/api/display-test',{});toast(r.message);await new Promise(x=>setTimeout(x,8500))});
 $('#bUpd').onclick=e=>busy(e.currentTarget,async()=>{const r=await api('/api/updates',{auto:$('#uAuto').checked?1:0,hour:$('#uHour').value,tz:$('#uTz').value});toast(r.message);await load(true)});
-$('#bUpNow').onclick=e=>busy(e.currentTarget,async()=>{const r=await api('/api/update-now',{});toast(r.message);setTimeout(()=>load(true).catch(()=>{}),15000)});
+$('#bUpNow').onclick=e=>busy(e.currentTarget,async()=>{const seq=S.updates.seq;await api('/api/update-now',{});
+ updating('Updating…','Checking GitHub for a newer version. If there is one, it is downloaded and installed, and the board restarts: about a minute. Don\'t unplug it. This page reloads by itself.',seq)});
+$('#bCheckVer').onclick=e=>busy(e.currentTarget,async()=>{VERS=await api('/api/releases');versList()});
+$('#bInstall').onclick=async e=>{const btn=e.currentTarget;const i=$('#uList input:checked');if(!i)return;const t=i.value,down=vc(t,S.fw)<0;
+ if(!await ask(down?'Go back to '+t+'?':'Install '+t+'?',(down?'The board replaces '+S.fw+' with the older '+t+'. ':'')+$('#uWarn').textContent+' It restarts when it is done, in about a minute.',down?'Go back to '+t:'Install '+t,down))return;
+ busy(btn,async()=>{const seq=S.updates.seq;await api('/api/install',{tag:t});
+  updating('Updating…','Downloading '+t+' from GitHub and installing it. The board restarts by itself: about a minute. Don\'t unplug it. This page reloads by itself.',seq)})};
 $('#bFw').onclick=e=>{const f=$('#fwFile').files[0];if(!f)return toast('Choose a .bin file first.',1);const b=e.currentTarget,bar=$('#fwBar');b.disabled=true;bar.hidden=false;
  const x=new XMLHttpRequest();x.open('POST','/api/firmware');x.setRequestHeader('X-HM','1');x.upload.onprogress=v=>{if(v.lengthComputable)bar.firstChild.style.width=(v.loaded/v.total*100)+'%'};
  x.onload=()=>{let j={};try{j=JSON.parse(x.responseText)}catch(_){}b.disabled=false;if(x.status==200&&j.ok)over('Installed','The board restarts. This page reloads in 25 seconds.',25000);else{bar.hidden=true;toast(j.error||'Not installed',1)}};
@@ -520,11 +561,11 @@ $('#bPass').onclick=e=>{const c=$('#pCur').value,a=$('#pNew').value,b=$('#pAgain
  if(a.length<6)return toast('Use at least 6 characters.',1);if(a!==b)return toast('The two new passwords are different.',1);
  busy(e.currentTarget,async()=>{const r=await api('/api/password',{current:c,new:a});toast(r.message);FILL.access()})};
 
-$('#bWiring').onclick=async e=>{const w=$('#sWiring').value;if(w==S.wiring)return toast('That is the wiring in use.');
+$('#bWiring').onclick=async e=>{const btn=e.currentTarget;const w=$('#sWiring').value;if(w==S.wiring)return toast('That is the wiring in use.');
  if(!await ask('Change the wiring?','The board restarts and drives the display on the other pins. With the wrong choice the display stays dark until you change it back.','Save and restart'))return;
- busy(e.currentTarget,async()=>{await api('/api/wiring',{wiring:w});over('Restarting…','This page reloads in 20 seconds.',20000)})};
-$('#bFactory').onclick=async e=>{if(!await ask('Factory reset?','Every setting is erased: Wi-Fi, devices and the password. The board restarts into its setup hotspot.','Erase everything',1,'ERASE'))return;
- busy(e.currentTarget,async()=>{await api('/api/factory',{confirm:'ERASE'});over('Erasing…','The board restarts into its setup hotspot HealthMon-'+S.tag+' (password healthmon).',0)})};
+ busy(btn,async()=>{await api('/api/wiring',{wiring:w});over('Restarting…','This page reloads in 20 seconds.',20000)})};
+$('#bFactory').onclick=async e=>{const btn=e.currentTarget;if(!await ask('Factory reset?','Every setting is erased: Wi-Fi, devices and the password. The board restarts into its setup hotspot.','Erase everything',1,'ERASE'))return;
+ busy(btn,async()=>{await api('/api/factory',{confirm:'ERASE'});over('Erasing…','The board restarts into its setup hotspot HealthMon-'+S.tag+' (password healthmon).',0)})};
 
 (async()=>{try{INFO=await api('/api/info')}catch(e){}guide();try{await load();showApp()}catch(e){if(e.code!=='login'&&e.code!=='set_password')auth('login')}})();
 </script>
