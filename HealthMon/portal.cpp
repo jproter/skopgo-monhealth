@@ -955,7 +955,17 @@ void portalRun(PortalReason why) {
     buttonPoll();
     portalWifi();
     historyPoll();                                          // log entries waiting for the internet time
-    if (!displayScrolling()) displayShow(WIFI_ICON);
+    if (!displayScrolling()) {
+      // Opened because the saved network can't be reached: the crossed Wi-Fi symbol blinks until it can be joined
+      // again. Opened on purpose (or nothing saved yet): the Wi-Fi symbol, steady.
+      static const uint8_t BLANK[8] = {0};
+      if (why == PORTAL_NO_WIFI && cfg.wifiSsid.length() && WiFi.status() != WL_CONNECTED) {
+        displayCheckLed(0, 0, 0);
+        displayBlink(WIFI_CROSSED, BLANK, 600, 400);
+      } else {
+        displayShow(WIFI_ICON);
+      }
+    }
     if (cfg.wifiSsid.length() && millis() - lastHit > IDLE_RESTART_MS) {
       Serial.println(F("setup: idle, restarting into monitoring"));
       restartPlanned(WHY_HOTSPOT);

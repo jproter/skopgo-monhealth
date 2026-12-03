@@ -8,7 +8,8 @@ An ESP8266 board (Wemos D1 mini, or a NodeMCU) with a MAX7219 8×8 red LED matri
 | At least one is in alarm, none down | Bell, steady, with rays around it blinking 2 s on / 0.5 s off |
 | At least one is down | Exclamation mark, flashing 2 s on / 0.5 s off |
 | Nothing ticked as monitored | Blank, only the check LED |
-| Setup hotspot open | `192.168.4.1` rolls by once, then a Wi-Fi symbol, steady |
+| The board lost its Wi-Fi | The Wi-Fi symbol struck through, blinking 0.6 s on / 0.4 s off. The checks pause and every device keeps its last result (see *Without Wi-Fi*) |
+| Setup hotspot open | `192.168.4.1` rolls by once, then a Wi-Fi symbol, steady. Opened because the saved network can't be reached: the struck-through symbol, blinking, until it can be joined again |
 | Installing an update | Down arrow |
 | Start-up window (3 s) | Top-right LED; a **1** next to it after a RST press |
 | RST pressed once, then on Wi-Fi | The IP address rolls by once |
@@ -31,7 +32,7 @@ The display's own timer does the blinking, so it keeps its beat while the board 
 
 ### How a device is judged
 
-Each monitored device is an HTTP(S) URL with a check type. No answer at all (timeout, connection refused, Wi-Fi down) is always down.
+Each monitored device is an HTTP(S) URL with a check type. No answer at all (timeout, connection refused) is always down. When the board itself has no Wi-Fi it doesn't check at all (see *Without Wi-Fi*), so a dropped Wi-Fi never shows every device down.
 
 | Check type | OK | Alarm (bell) | Down (exclamation mark) |
 |---|---|---|---|
@@ -217,11 +218,15 @@ In the serial menu: 14 → 9 switches on the live knock log, `[tap] burst: 14 ch
 
 ## Without Wi-Fi
 
+When the board loses its Wi-Fi while monitoring, the display shows the Wi-Fi symbol struck through, blinking. It stops checking: without Wi-Fi every device would look down, and that says nothing about them. Each device keeps its last result, and its failures and uptime carry on from there. A round of checks under way when the Wi-Fi drops is cut short, and the result of the check running at that moment is dropped. When the Wi-Fi is back the board checks every device at once, and a loss of 10 s or more goes in the log as an **Error**. The daily update check waits too.
+
 The setup hotspot opens by itself when:
 
 - no network is saved;
 - the board can't get an address on its network within 20 s of starting;
 - it loses the network for a minute while monitoring.
+
+Opened for either of the last two, the display keeps blinking the struck-through Wi-Fi symbol (after `192.168.4.1` rolls by) until the network can be joined again.
 
 While the hotspot is open, the board keeps trying its saved network. When it can join again and nobody has used the page for a minute, it restarts into monitoring. While someone is joined to the hotspot and the network still can't be reached, it pauses that search: searching makes the hotspot change channel and drop whoever is on it.
 

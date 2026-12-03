@@ -74,6 +74,16 @@ const uint8_t WIFI_ICON[8] = {      // setup portal running
   0b00011000,   //    XX
   0b00011000,   //    XX
 };
+const uint8_t WIFI_CROSSED[8] = {   // Wi-Fi lost: the Wi-Fi symbol struck through (a gap each side of the line)
+  0b10000000,   // X
+  0b01011100,   //  X XXX
+  0b00100010,   //   X   X
+  0b10010001,   // X  X   X
+  0b00101000,   //   X X
+  0b00000100,   //      X
+  0b00011010,   //    XX X
+  0b00011001,   //    XX  X
+};
 const uint8_t ARROW_DOWN[8] = {     // installing an update
   0b00011000,   //    XX
   0b00011000,   //    XX

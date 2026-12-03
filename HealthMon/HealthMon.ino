@@ -4,6 +4,8 @@
 //   every device answers OK                -> small smiley, steady
 //   some device answers ALARM, none down   -> bell, steady, with rays around it blinking 2 s on / 0.5 s off
 //   some device doesn't answer             -> exclamation mark, flashing 2 s on / 0.5 s off
+//   the board lost its Wi-Fi               -> the Wi-Fi symbol struck through, blinking; checks pause and each
+//                                             device keeps its last result (it can't tell them from the lost Wi-Fi)
 // (the defaults: each image, whether it blinks, and the three blink types' timings are set on the settings page)
 //
 // The top-right LED lights (or blinks, cfg.checkLed) while a check runs, and for 0.3 s after it, and during the 3 s
@@ -26,6 +28,9 @@ static const uint32_t HOLD_WAIT_MS    = 20000;   // how long to wait for the int
 static const uint32_t ERASE_ASK_MS    = 8000;    // after a 10-20 s hold: how long a RST press confirms the reset
 static const uint32_t PREVIEW_MS      = 8000;    // a status image tried from the settings page stays this long
 static const uint32_t CHECK_LED_MS    = 300;
+static const uint16_t NO_WIFI_ON_MS   = 600;     // the crossed Wi-Fi symbol: 0.6 s on, 0.4 s off
+static const uint16_t NO_WIFI_OFF_MS  = 400;
+static const uint8_t  BLANK[8]        = {0};
 
 Status   overallStatus = ST_UNKNOWN;
 Status   lastStatus[MAX_DEVICES];
@@ -58,6 +63,11 @@ static void render() {
   uint32_t now = millis();
   bool preview = previewUntil && (int32_t)(previewUntil - now) > 0;
   if (!preview) previewUntil = 0;
+  if (!preview && wifiLostAt) {                           // no Wi-Fi: the devices' results would mean nothing
+    displayBlink(WIFI_CROSSED, BLANK, NO_WIFI_ON_MS, NO_WIFI_OFF_MS);
+    displayCheckLed(0, 0, 0);
+    return;
+  }
   const Indication* ind = nullptr;
   if (preview) ind = &previewInd;
   else if (overallStatus == ST_OK) ind = &cfg.ind[IND_OK];
@@ -153,9 +163,11 @@ void runCheck() {
   for (uint8_t i = 0; i < MAX_DEVICES; i++) {
     const Device& d = cfg.dev[i];
     if (!d.enabled || d.url.isEmpty()) { historyIdle(i); continue; }
+    if (!wifiReady()) break;                      // Wi-Fi lost: stop the round, the devices keep their last result
     String detail;
     uint32_t startedMs = millis();
     Status s = checkConfirmed(i, detail);
+    if (!wifiReady()) break;                      // it went during this check: the failure says nothing about the device
     historyNoteCheck(i, lastStatus[i], s, startedMs);
     lastStatus[i] = s;
     lastDetail[i] = detail;
@@ -170,6 +182,11 @@ void runCheck() {
     while (displayScrolling()) { consolePoll(); buttonPoll(); webPoll(); delay(5); }   // let a started scroll finish smoothly
   }
   checking = false;
+  if (!wifiReady()) {                             // cut short: check everything again once the Wi-Fi is back
+    checkedOnce = false;
+    render();
+    return;
+  }
   uint32_t now = millis();
   lastCheckAt = now;
   checkedOnce = true;
@@ -207,16 +224,23 @@ static void afterRstPress() {
   showIp();
 }
 
+// Wi-Fi lost: the display shows the crossed Wi-Fi symbol and checks pause (render, loop); back: a check at once.
 static void watchWifi() {
   if (wifiReady()) {
-    if (wifiLostAt && millis() - wifiLostAt >= 10000)   // short drops are logged once it's back
-      logEvent(LOG_ERROR, String(F("Wi-Fi lost for ")) + (millis() - wifiLostAt) / 1000 + F(" s"));
+    if (wifiLostAt) {
+      Serial.printf_P(PSTR("\nWi-Fi back after %lu s: checking again\n"), (unsigned long)((millis() - wifiLostAt) / 1000));
+      if (millis() - wifiLostAt >= 10000)         // short drops are logged once it's back
+        logEvent(LOG_ERROR, String(F("Wi-Fi lost for ")) + (millis() - wifiLostAt) / 1000 + F(" s"));
+      requestCheck();
+    }
     wifiLostAt = 0;
     return;
   }
   uint32_t now = millis();
-  if (!wifiLostAt) wifiLostAt = now ? now : 1;
-  else if (now - wifiLostAt > WIFI_LOST_MS) {
+  if (!wifiLostAt) {
+    wifiLostAt = now ? now : 1;
+    Serial.println(F("\nWi-Fi lost: checks paused"));
+  } else if (now - wifiLostAt > WIFI_LOST_MS) {
     Serial.println(F("\nWi-Fi lost for a minute: opening the setup hotspot"));
     portalRun(PORTAL_NO_WIFI);                    // never returns
   }
@@ -290,9 +314,9 @@ void loop() {
     delay(5);
     return;
   }
-  if (!checkedOnce || millis() - lastCheckAt >= cfg.checkEverySec * 1000UL) runCheck();
+  if (!wifiLostAt && (!checkedOnce || millis() - lastCheckAt >= cfg.checkEverySec * 1000UL)) runCheck();
   historyPoll();
-  updateLoop();
+  if (!wifiLostAt) updateLoop();                  // the daily update check would only fail
   consolePoll();
   buttonPoll();
   webPoll();

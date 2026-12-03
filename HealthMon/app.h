@@ -101,7 +101,7 @@ void displayFreeze(bool on);                       // stop (or resume) sending a
 void displayScroll(const String& text);            // scroll text once, right to left (accents dropped)
 bool displayScrolling();                           // true (and draws the next frame) while a scroll runs
 
-extern const uint8_t SMILEY[8], EXCLAMATION[8], BELL[8], BELL_RAYS[8], WIFI_ICON[8], ARROW_DOWN[8], CORNER[8];
+extern const uint8_t SMILEY[8], EXCLAMATION[8], BELL[8], BELL_RAYS[8], WIFI_ICON[8], WIFI_CROSSED[8], ARROW_DOWN[8], CORNER[8];
 
 // ---------------------------------------------------------------- monitoring (monitor.cpp, HealthMon.ino)
 Status checkDevice(const Device& d, String& detail);
