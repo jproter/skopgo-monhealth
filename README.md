@@ -262,7 +262,7 @@ Serial menu 1 prints the stack peak and the free memory; with the live check log
 | Devices | Up to 10, each with a name, URL, check type, slow limit (web pages) and an on/off switch. Add and remove. |
 | Network | The Wi-Fi to join, picked from a scan or typed in, and the setup hotspot's name and password. |
 | Display | Brightness (0–15), image rotation (0°, 90°, 180° or −90°), seconds between checks, the top-right LED while checking, the blink types and the status images, the display test, and the tap sensor and silence rules. |
-| Updates | Automatic daily update, its hour and time zone, **Update now**, **Check now** (every release: install a newer one or go back to an older one), and installing a `.bin` file. |
+| Updates | Automatic daily update, its hour and time zone, **Update now**, **Check now** (every release: install a newer one, reinstall the installed one, or go back to an older one), and installing a `.bin` file. |
 | Access | Changing the password, signing out. |
 | System | Board details, the wiring, the RST guide, **Restart** and **Factory reset** (type `ERASE` to confirm). |
 
@@ -346,7 +346,7 @@ A board on 3.2.1 or earlier still downloads with the full 16 KB buffer. If its u
 On the settings page, **Updates**:
 
 - **Update now** installs the latest release if it's newer. The page dims and says *Updating…* until it's done: the board restarts into the new version (the page reloads, and you sign in again), or the page shows why not, such as *Up to date*.
-- **Check now** lists every release on GitHub: the newer ones, the installed one, and the older ones, each with its date and a link to its release notes. Pick one and **Install** it, or pick an older one and **Go back** to it (downgrade). Going back asks for a confirmation and says what changes: settings are kept, but ones added after that version are ignored by it until you update again. Before 2.1.0 there's no tap sensor; before 2.0.0 the page has no password and only the wired pins are driven, so the display of a soldered D1 mini stays dark.
+- **Check now** lists every release on GitHub: the newer ones, the installed one, and the older ones, each with its date and a link to its release notes. Pick one and **Install** it, pick the installed one and **Reinstall** it (from 3.3.2; handy to test the update path), or pick an older one and **Go back** to it (downgrade). Going back asks for a confirmation and says what changes: settings are kept, but ones added after that version are ignored by it until you update again. Before 2.1.0 there's no tap sensor; before 2.0.0 the page has no password and only the wired pins are driven, so the display of a soldered D1 mini stays dark.
 
 The serial menu has the same list: 6 → 5. Going back there asks you to type `YES`.
 

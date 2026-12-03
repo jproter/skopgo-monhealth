@@ -470,12 +470,12 @@ async function updating(title,text,seq0){over(title,text,0,1);const t0=Date.now(
 let VERS=null;
 function versList(){const l=$('#uList'),rs=VERS.releases,cur0=VERS.current||S.fw,newer=rs.filter(r=>vc(r.tag,cur0)>0),older=rs.filter(r=>vc(r.tag,cur0)<0),inst=rs.find(r=>!vc(r.tag,cur0))||{tag:'v'+cur0,date:'',bin:false,pre:false,local:true};
  $('#uSum').innerHTML=newer.length?'<b>'+newer.length+(newer.length==1?' newer version: ':' newer versions: ')+newer.map(r=>H(r.tag)).join(', ')+'</b>. Pick one to install.':(inst.local&&rs.length&&vc(cur0,rs[0].tag)>0?'<b>Installed '+H(cur0)+' is newer than the latest release ('+H(rs[0].tag)+')</b>: it was installed by USB or from a file. To go back, pick an older one.':'<b>You have the latest version ('+H(cur0)+').</b> To go back, pick an older one.');
- const row=r=>{const c=vc(r.tag,cur0),off=!c||!r.bin,pill=!c?'<span class="pill ok">Installed</span>':c>0?'<span class="pill ok">Newer</span>':'<span class="pill">Older</span>';
+ const row=r=>{const c=vc(r.tag,cur0),off=!r.bin||r.local,pill=!c?'<span class="pill ok">Installed</span>':c>0?'<span class="pill ok">Newer</span>':'<span class="pill">Older</span>';
   return`<label class="item ver${off?' off':''}"><input type="radio" name="ver" value="${H(r.tag)}"${off?' disabled':''}><div class="m"><div class="t">${H(r.tag)} ${pill}${r.pre?' <span class="pill alarm">Pre-release</span>':''}</div><div class="s">${r.date?H(r.date)+' · ':''}${r.local?'Not a published release':`<a href="https://github.com/${S.updates.repo}/releases/tag/${encodeURIComponent(r.tag)}" target="_blank" rel="noopener">Release notes</a>${r.bin?'':' · no HealthMon.bin'}`}</div></div></label>`};
  l.innerHTML=(newer.length?'<div class="vsep">Newer</div>'+newer.map(row).join(''):'')+(inst?'<div class="vsep">Installed</div>'+row(inst):'')+(older.length?'<div class="vsep">Older: go back (downgrade)</div>'+older.map(row).join(''):'');
  $$('#uList input').forEach(i=>i.onchange=versPick);$('#uVers').hidden=false;versPick()}
 function versPick(){const i=$('#uList input:checked'),b=$('#bInstall'),w=$('#uWarn');if(!i){b.disabled=true;b.textContent='Pick a version';b.className='btn primary';w.textContent='';return}
- const t=i.value,down=vc(t,S.fw)<0,soldered=S.wiring==0;b.disabled=false;b.textContent=(down?'Go back to ':'Install ')+t;b.className='btn '+(down?'danger':'primary');
+ const t=i.value,down=vc(t,S.fw)<0,soldered=S.wiring==0;b.disabled=false;b.textContent=(down?'Go back to ':vc(t,S.fw)?'Install ':'Reinstall ')+t;b.className='btn '+(down?'danger':'primary');
  const n=[];if(down){n.push('Settings are kept. Ones added after '+t+' are ignored by it, and work again once you update.');
   if(vc(t,'2.1.0')<0)n.push('Before 2.1.0 there is no tap sensor.');
   if(vc(t,'2.0.0')<0)n.push('Before 2.0.0 the page has no password'+(soldered?', and only the wired pins are driven: on this soldered D1 mini the display stays dark':'')+'.');

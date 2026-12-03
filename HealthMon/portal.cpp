@@ -785,10 +785,9 @@ static void handleInstall() {
   String tag = server.arg("tag");
   tag.trim();
   if (!tag.startsWith("v") || tag.length() > 16) { fail(400, F("Pick a version.")); return; }
-  if (compareVersions(tag, FW_VERSION) == 0) { fail(400, F("That version is already installed.")); return; }
   pendingInstall = tag;
   pendingAt = millis();
-  ok(String(F("Installing ")) + tag + ". The board restarts when it's done.");
+  ok(String(compareVersions(tag, FW_VERSION) == 0 ? F("Reinstalling ") : F("Installing ")) + tag + ". The board restarts when it's done.");
 }
 
 static void handleRestart() {
