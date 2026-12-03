@@ -39,7 +39,9 @@ Each monitored device is an HTTP(S) URL with a check type. No answer at all (tim
 | Web page | HTTP < 400 (a redirect counts) | Slower than its slow limit (ms; 0 = none) | HTTP ≥ 400, or no answer within 10 s |
 | JSON status (`{"status":"ok"}`) | `status` is `ok` | `status` is `degraded`, or HTTP 404 | Any other `status`, no `status`, or no answer |
 
-Times include the ESP8266's own HTTPS handshake, about 1 s, so a site looks slower from the board than from a computer.
+Times include the ESP8266's own HTTPS handshake, 1 to 2 s, so a site looks slower from the board than from a computer: skopgo.com answers a computer in about 0.3 s and the board in 1.5 to 2.3 s, now and then over 3 s.
+
+**One failed check is not an error.** A device that comes back worse than at its last check (OK → alarm, OK → offline, alarm → offline) is checked again, 3 s apart, up to *Retries before an error* times more (Display page, or serial menu 5 → 10; 0 to 5, default 2). Its new state shows only if every try agrees; the first try that comes back as before ends it, and the result says so, e.g. `HTTP 200, 1800 ms (try 2 of 3)`. A device that stays in the same state, or gets better, is not asked again, so one that is really down doesn't slow every round.
 
 Devices are set on each board (settings page or serial menu). A new board, or one after a factory reset, starts with these:
 
@@ -284,7 +286,7 @@ Choose:
 | 2 Wi-Fi (router) | Pick a network from a scan or type its name, then its password; change the password |
 | 3 Setup hotspot | Its name and password |
 | 4 Monitored devices | List with on/off, last result and check type; `a` adds one (URL, name, check type, slow limit); a number opens it to rename, change the URL or check type or slow limit, switch monitoring, check it, or remove it |
-| 5 Display | Brightness (0–15), seconds between checks, image rotation, wiring, display test, glitch hunt, blink types, top-right LED while checking, status images back to the defaults |
+| 5 Display | Brightness (0–15), seconds between checks, image rotation, wiring, display test, glitch hunt, blink types, top-right LED while checking, status images back to the defaults, retries before an error |
 | 6 Updates | Automatic daily update on/off, its hour, the time zone, update now, check versions (install one, or go back to an older one) |
 | 7 Check devices now | Asks every saved device and prints each answer |
 | 8 Live check log | Prints each device's answer at every check (off by default, so the menu stays readable) |

@@ -300,6 +300,7 @@ dialog::backdrop{background:rgba(10,15,30,.5)}
      <div class="field"><span class="lbl">Image rotation</span><div class="seg" id="dRot"><button type="button" data-v="0">0°</button><button type="button" data-v="90">90° clockwise</button><button type="button" data-v="180">180°</button><button type="button" data-v="-90">90° counter-clockwise</button></div><p class="hint">Turns everything shown, measured from the image as built. Shows at once.</p></div>
      <div class="grid g2" style="max-width:560px">
       <div class="field"><label class="lbl" for="dEvery">Check every (seconds)</label><input type="number" id="dEvery" min="5" max="3600"></div>
+      <div class="field"><label class="lbl" for="dRetries">Retries before an error</label><select id="dRetries"><option value="0">None: one failed check shows it</option><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option></select><p class="hint">A device that turns to alarm or offline is checked again, 3 s apart, before the display shows it.</p></div>
       <div class="field"><label class="lbl" for="dCheckLed">Top-right LED while checking</label><select id="dCheckLed"><option value="0">Off</option><option value="1">Lit</option><option value="2">Blink type 1</option><option value="3">Blink type 2</option><option value="4">Blink type 3</option></select></div>
      </div>
     </div>
@@ -551,7 +552,7 @@ network(){const w=S.wifi;$('#wNow').textContent=w.connected?'Connected to '+w.ss
  $('#wSsid').value=w.ssid;$('#wPass').value='';$('#wPass').placeholder=w.hasPass?'Leave empty to keep it':'';
  $('#wPassHint').textContent=w.hasPass?'For a different network, type its password (empty = open network).':'Empty = open network.';
  $('#aSsid').value=S.ap.ssid;$('#aPass').value='';$('#nets').hidden=true},
-display(){$('#dBright').value=S.display.bright;$('#dBrightV').textContent=S.display.bright;setSeg(S.display.rotation);$('#dEvery').value=S.every;
+display(){$('#dBright').value=S.display.bright;$('#dBrightV').textContent=S.display.bright;setSeg(S.display.rotation);$('#dEvery').value=S.every;$('#dRetries').value=S.retries;
  $('#dCheckLed').value=S.display.checkLed;indFill();
  const t=S.taps;$('#tOn').checked=t.on;strSet(t.strength);$('#tMin').value=t.min;$('#tWorse').checked=t.worse;$('#tRecover').checked=t.recover;$('#tKeep').checked=t.keep;
  $('#tPins').textContent='A vibration switch module (spring sensor, VCC AO DO GND) on 3.3 V: '+t.pins+'. Set its trimmer once, as sensitive as it goes without its DO LED flickering at rest; the minimum strength below does the rest.';tapGuide(t.min)},
@@ -642,7 +643,7 @@ $$('#dRot button').forEach(b=>b.onclick=()=>setSeg(b.dataset.v));
 $('#bInd').onclick=e=>{const d={};for(let i=0;i<3;i++){const on=btMs(i,'on'),off=btMs(i,'off');if(!on||!off)return toast('Blink type '+(i+1)+': 0.1 to 10 s on and off.',1);d['b'+i+'on']=on;d['b'+i+'off']=off}
  IND.forEach((x,k)=>{d['s'+k+'_blink']=x.blink?1:0;d['s'+k+'_type']=x.type;d['s'+k+'_on']=toHex(x.on);d['s'+k+'_off']=toHex(x.off)});
  busy(e.currentTarget,async()=>{const r=await api('/api/indications',d);toast(r.message);await load(true)})};
-$('#bDisp').onclick=e=>{const r=$('#dRot .on');busy(e.currentTarget,async()=>{const x=await api('/api/display',{bright:$('#dBright').value,rotation:r?r.dataset.v:0,every:$('#dEvery').value,checkled:$('#dCheckLed').value});toast(x.message);await load(true)})};
+$('#bDisp').onclick=e=>{const r=$('#dRot .on');busy(e.currentTarget,async()=>{const x=await api('/api/display',{bright:$('#dBright').value,rotation:r?r.dataset.v:0,every:$('#dEvery').value,retries:$('#dRetries').value,checkled:$('#dCheckLed').value});toast(x.message);await load(true)})};
 
 $('#tStr').oninput=()=>{const v=+$('#tStr').value;if(v>=1){const r=$('#tStrR');r.max=Math.max(60,v);r.value=v}knocks()};
 $('#tStrR').oninput=e=>strSet(e.target.value);

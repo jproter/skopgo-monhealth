@@ -107,6 +107,46 @@ void refreshOverall() {
   overallStatus = worst;
 }
 
+// How bad a result is: OK < ALARM < DOWN (not yet checked counts as OK).
+static uint8_t severity(Status s) { return s == ST_DOWN ? 2 : s == ST_ALARM ? 1 : 0; }
+
+// Waits between tries, with the page, the serial menu, the button and the display still answering.
+static void waitAlive(uint32_t ms) {
+  uint32_t t0 = millis();
+  while (millis() - t0 < ms) {
+    consolePoll();
+    buttonPoll();
+    webPoll();
+    render();
+    delay(20);
+  }
+}
+
+// One error is not enough: a single slow answer or lost packet must not light an alarm. A result worse than the
+// device's last one (OK -> alarm, OK -> offline, alarm -> offline) is checked again, up to cfg.retries more times,
+// RETRY_GAP_MS apart; the first try that comes back no worse ends it. A device already in that state, or getting
+// better, isn't asked again (a device that is really down would slow every round).
+static const uint32_t RETRY_GAP_MS = 3000;
+
+static Status checkConfirmed(uint8_t i, String& detail) {
+  const Device& d = cfg.dev[i];
+  Status s = checkDevice(d, detail);
+  uint8_t tries = 1;
+  while (severity(s) > severity(lastStatus[i]) && tries <= cfg.retries && WiFi.status() == WL_CONNECTED) {
+    if (consoleLog)
+      Serial.printf_P(PSTR("\n[check] %s -> %s (%s): trying again (%u of %u)\n"), d.name.c_str(), statusName(s),
+                      detail.c_str(), tries, cfg.retries);
+    waitAlive(RETRY_GAP_MS);
+    s = checkDevice(d, detail);
+    tries++;
+  }
+  if (tries > 1) {
+    if (severity(s) > severity(lastStatus[i])) detail += String(F(" (same in ")) + tries + F(" tries)");
+    else detail += String(F(" (try ")) + tries + F(" of ") + (cfg.retries + 1) + ")";
+  }
+  return s;
+}
+
 void runCheck() {
   checking = true;
   render();
@@ -114,7 +154,7 @@ void runCheck() {
     const Device& d = cfg.dev[i];
     if (!d.enabled || d.url.isEmpty()) continue;
     String detail;
-    Status s = checkDevice(d, detail);
+    Status s = checkConfirmed(i, detail);
     lastStatus[i] = s;
     lastDetail[i] = detail;
     if (consoleLog)

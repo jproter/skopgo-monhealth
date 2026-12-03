@@ -293,6 +293,8 @@ static String stateJson() {
   j += lastCheckAt ? String((millis() - lastCheckAt) / 1000) : String(F("null"));
   j += F(",\"every\":");
   j += cfg.checkEverySec;
+  j += F(",\"retries\":");
+  j += cfg.retries;
   j += F(",\"devices\":[");
   bool first = true;
   for (uint8_t i = 0; i < MAX_DEVICES; i++) {
@@ -566,6 +568,7 @@ static void handleDisplay() {
   cfg.brightness = constrain(server.arg("bright").toInt(), 0, 15);
   cfg.rotation = rotationDegrees(server.arg("rotation").toInt());
   cfg.checkEverySec = constrain(server.arg("every").toInt(), 5, 3600);
+  if (server.hasArg("retries")) cfg.retries = constrain(server.arg("retries").toInt(), 0, 5);
   if (server.hasArg("checkled")) cfg.checkLed = constrain(server.arg("checkled").toInt(), 0, 1 + BLINK_TYPES);
   displaySetBrightness(cfg.brightness);
   displaySetRotation(cfg.rotation);

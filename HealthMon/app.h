@@ -53,6 +53,7 @@ struct Settings {
   uint8_t  brightness = 4;              // 0..15
   int16_t  rotation = 0;                // image rotation in degrees: 0, 90, 180 or -90 (clockwise is positive)
   uint16_t checkEverySec = 15;
+  uint8_t  retries = 2;                 // a device newly worse than before is checked this many times more (0-5) first
   bool     autoUpdate = true;
   uint8_t  updateHour = 3;              // local hour of the daily update check
   String   tz;                          // POSIX TZ string

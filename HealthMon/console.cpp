@@ -13,7 +13,7 @@ enum Menu : uint8_t {
   M_WIFI, M_WIFI_PICK, A_SSID, A_PASS,
   M_AP, A_AP_NAME, A_AP_PASS,
   M_DEVS, M_DEV, A_DEV_URL, A_DEV_NAME, A_DEV_KIND, A_DEV_SLOW,
-  M_DISPLAY, A_BRIGHT, A_EVERY, A_ROT, A_WIRING,
+  M_DISPLAY, A_BRIGHT, A_EVERY, A_RETRIES, A_ROT, A_WIRING,
   M_UPD, A_HOUR, A_TZ,
   A_FACTORY, A_WEBPASS,
   M_TAPS, A_QUIET_MIN, A_TAP_MIN,
@@ -311,6 +311,7 @@ static void draw() {
       item(7, String(F("Blink types: 1 = ")) + blinkText(0) + ", 2 = " + blinkText(1) + ", 3 = " + blinkText(2));
       item(8, String(F("Top-right LED while checking: ")) + checkLedText());
       item(9, F("Status images: back to the defaults (they're drawn on the settings page, Display)"));
+      item(10, String(F("Retries before an error: ")) + String(cfg.retries) + F(" (a new alarm or offline is checked again first)"));
       item(0, F("Back"));
       Serial.print(F("Choose: "));
       break;
@@ -351,6 +352,10 @@ static void draw() {
 
     case A_EVERY:
       Serial.print(F("Seconds between checks, 5 to 3600: "));
+      break;
+
+    case A_RETRIES:
+      Serial.print(F("Retries before a device shows an alarm or offline, 0 to 5 (3 s apart): "));
       break;
 
     case M_UPD: {
@@ -659,6 +664,7 @@ static void handle(String in) {
       if (num && n == 6) { glitchHunt(); return; }
       if (num && n == 7) { go(A_BLINK); return; }
       if (num && n == 8) { go(A_CHECKLED); return; }
+      if (num && n == 10) { go(A_RETRIES); return; }
       if (num && n == 9) {
         for (uint8_t k = 0; k < IND_COUNT; k++) indicationDefault(k, cfg.ind[k]);
         save();
@@ -725,6 +731,13 @@ static void handle(String in) {
       if (t.isEmpty()) { go(M_DISPLAY); return; }
       if (!parseInt(t, 5, 3600, n)) { Serial.println(F("  5 to 3600.")); draw(); return; }
       cfg.checkEverySec = n; save();
+      go(M_DISPLAY);
+      return;
+
+    case A_RETRIES:
+      if (t.isEmpty()) { go(M_DISPLAY); return; }
+      if (!parseInt(t, 0, 5, n)) { Serial.println(F("  0 to 5.")); draw(); return; }
+      cfg.retries = n; save();
       go(M_DISPLAY);
       return;
 

@@ -164,6 +164,7 @@ bool settingsLoad() {
     else if (k == "brightness")  cfg.brightness = constrain(v.toInt(), 0, 15);
     else if (k == "rotation")    cfg.rotation = rotationDegrees(v.toInt());
     else if (k == "check_every") cfg.checkEverySec = constrain(v.toInt(), 5, 3600);
+    else if (k == "retries")     cfg.retries = constrain(v.toInt(), 0, 5);
     else if (k == "auto_update") cfg.autoUpdate = v == "1";
     else if (k == "update_hour") cfg.updateHour = constrain(v.toInt(), 0, 23);
     else if (k == "tz")          cfg.tz = v;
@@ -231,6 +232,7 @@ bool settingsSave() {
   f.printf("brightness=%u\n", cfg.brightness);
   f.printf("rotation=%d\n", cfg.rotation);
   f.printf("check_every=%u\n", cfg.checkEverySec);
+  f.printf("retries=%u\n", cfg.retries);
   f.printf("auto_update=%d\n", cfg.autoUpdate ? 1 : 0);
   f.printf("update_hour=%u\n", cfg.updateHour);
   f.printf("tz=%s\n", clean(cfg.tz).c_str());
