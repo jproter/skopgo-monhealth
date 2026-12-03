@@ -144,6 +144,7 @@ void webSessionsClear();               // sign everyone out (factory reset)
 
 // ---------------------------------------------------------------- buttons (button.cpp)
 uint8_t rstBegin();                    // first thing at start-up: RST presses in a row that led here (0 = none)
+void    rstClockPause(bool on);        // stops (and restarts) the RST note's 0.2 s timer, while an update installs
 void    rstWindowOver();               // the start-up window is over: the next RST press starts a new count
 int8_t  rstHoldVerdict();              // 1 = RST was held 10-20 s, 0 = not, -1 = no internet time yet, -2 = can't tell
 void    rstAskErase(bool on);          // while on, a RST press confirms the factory reset (checked at the next start)

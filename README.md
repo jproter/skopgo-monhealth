@@ -309,6 +309,8 @@ Devices update from the releases of this repository (`jproter/skopgo-monhealth`)
 
 The same `HealthMon.bin` runs on the D1 mini and the NodeMCU: both have 4 MB of flash and the same pins. Each board's wiring comes from its settings.
 
+**Boards on 2.0.0 to 3.1.0 often fail to install an update** and restart on their old version. The RST button's note in the RTC memory sat where the boot loader keeps its "copy the new firmware" instruction, and its 0.2 s timer often overwrote that instruction between the download and the restart. 3.1.1 moves the note and pauses every timer and interrupt of its own while an update installs. On an older board, try **Update now** again until it takes; after that, updates work every time.
+
 ### By hand: picking a version, or going back
 
 On the settings page, **Updates**:

@@ -23,7 +23,10 @@
 
 // ---------------------------------------------------------------- RST
 static const uint32_t RTC_MAGIC  = 0x484D5233;     // "HMR3"
-static const uint32_t RTC_BLOCK  = 16;             // in 4-byte blocks; the OTA updater uses block 64 and up
+// In 4-byte blocks of the RTC user memory (0-127). Blocks 0-31 belong to the boot loader: an update leaves its "copy
+// the new firmware" instruction there for the restart, and up to 3.1.0 this note sat at block 16 and, rewritten every
+// 0.2 s, overwrote that instruction: the board restarted on its old firmware. Blocks 32-57 are the sign-ins (portal.cpp).
+static const uint32_t RTC_BLOCK  = 64;
 static const time_t   TIME_VALID = 1700000000;     // earlier = NTP hasn't answered yet
 
 struct RtcNote {
@@ -88,6 +91,11 @@ uint8_t rstBegin() {
   noteWrite();
   clockTick.attach_ms(200, clockNote);
   return presses;
+}
+
+void rstClockPause(bool on) {                      // an update is installing: leave the RTC memory alone
+  if (on) clockTick.detach();
+  else clockTick.attach_ms(200, clockNote);
 }
 
 void rstWindowOver() {

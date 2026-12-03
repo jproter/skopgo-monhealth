@@ -230,7 +230,14 @@ String updateTo(const String& tag) {
   ESPhttpUpdate.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
   ESPhttpUpdate.rebootOnUpdate(true);
   String url = "https://github.com/" UPDATE_REPO "/releases/download/" + tag + "/" UPDATE_ASSET;
+  // While the new firmware is written to flash and handed to the boot loader, nothing else of ours runs: the display
+  // timer and the tap sensor pause (the display keeps its image), and the RST note's timer stops, since it wrote into
+  // the RTC memory where the boot loader's instruction waits for the restart.
+  rstClockPause(true);
+  tlsQuiet(true);
   t_httpUpdate_return r = ESPhttpUpdate.update(client, url, FW_VERSION);
+  tlsQuiet(false);
+  rstClockPause(false);
   // On success the board restarts inside update() and never gets here.
   if (r == HTTP_UPDATE_NO_UPDATES) return setResult(String(F("No update offered for ")) + tag);
   return setResult(String(F("Installing ")) + tag + " failed: " + ESPhttpUpdate.getLastErrorString());
