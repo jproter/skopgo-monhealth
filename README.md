@@ -359,14 +359,15 @@ The daily automatic update only ever moves forward: after going back, it install
 
 To publish a new version:
 
-1. Raise `FW_VERSION` in `HealthMon/version.h`, for example to `2.0.1`, and commit.
-2. Tag and push it:
+1. Raise `FW_VERSION` in `HealthMon/version.h`, for example to `2.0.1`.
+2. Add a `## v2.0.1` section at the top of `CHANGELOG.md`: a short summary of what changed, for the people installing it. Commit both.
+3. Tag and push it:
 
 ```bash
 git tag v2.0.1 && git push origin main v2.0.1
 ```
 
-The *Firmware* workflow builds the firmware and creates the release with `HealthMon.bin`. It refuses a tag that doesn't match `FW_VERSION`.
+The *Firmware* workflow builds the firmware and creates the release with `HealthMon.bin`, with that `CHANGELOG.md` section as its notes. It refuses a tag that doesn't match `FW_VERSION`, or that has no section in `CHANGELOG.md`.
 
 The download doesn't check GitHub's certificate (the ESP8266 has no clock-checked certificate store). Anyone able to intercept the device's traffic could feed it other firmware. Signed updates would close that.
 
