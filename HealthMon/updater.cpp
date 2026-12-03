@@ -308,37 +308,96 @@ static void installed(const String& tag) {
 
 // From the "firmware" branch, through api.github.com, with 4 KB TLS buffers. Returns 1 when the firmware was written
 // (the caller restarts), 0 on a failure (err says why), -1 when the branch has no file for this release.
+// A download that stalls or drops (it happened at 97%: no data for a minute) is picked up where it stopped, with an
+// HTTP Range request, up to MAX_RESUMES times; what was written to the flash so far stays.
+static const uint8_t  MAX_RESUMES = 5;
+static const uint32_t STALL_MS = 20000;          // no data this long: the connection is given up and opened again
+
 static int installFromApi(const String& tag, String& err) {
-  QuietTls client;
-  client.setBufferSizes(SMALL_RECV, SMALL_SEND);
-  client.setTimeout(15000);
-  HTTPClient http;
-  http.setTimeout(15000);
-  http.useHTTP10(true);                          // the length up front and the bytes as they are, not chunked
-  http.setUserAgent("skopgo-monhealth/" FW_VERSION);
   String url = String(F("https://api.github.com/repos/" UPDATE_REPO "/contents/HealthMon-")) + tag + F(".bin?ref=" FIRMWARE_BRANCH);
-  if (!http.begin(client, url)) { err = F("could not start the download"); return 0; }
-  http.addHeader(F("Accept"), F("application/vnd.github.raw"));
-  int code = http.GET();
-  if (code == 404) { http.end(); return -1; }
-  if (code != 200) {
-    err = code > 0 ? String(F("GitHub answered HTTP ")) + code
-                   : String(F("GitHub did not answer (")) + HTTPClient::errorToString(code) + ")";
-    http.end();
-    return 0;
-  }
-  int size = http.getSize();
-  if (size <= 0) { err = F("GitHub did not say how big the file is"); http.end(); return 0; }
-  if (!Update.begin(size)) { err = String(F("no room for it (")) + Update.getErrorString() + ")"; http.end(); return 0; }
-  size_t got = Update.writeStream(*http.getStreamPtr());
-  http.end();
-  if (got != (size_t)size) {
-    err = String(F("the download stopped at ")) + got + F(" of ") + size + F(" bytes") +
-          (Update.hasError() ? String(F(" (")) + Update.getErrorString() + ")" : String());
-    Update.end(false);
-    return 0;
+  int size = -1;
+  size_t got = 0;
+  uint8_t resumes = 0;
+  uint8_t buf[512];
+  while (true) {
+    String why;                                  // why this connection ended early
+    {
+      QuietTls client;
+      client.setBufferSizes(SMALL_RECV, SMALL_SEND);
+      client.setTimeout(15000);
+      HTTPClient http;
+      http.setTimeout(15000);
+      http.useHTTP10(true);                      // the length up front and the bytes as they are, not chunked
+      http.setUserAgent("skopgo-monhealth/" FW_VERSION);
+      if (!http.begin(client, url)) { err = F("could not start the download"); if (size >= 0) Update.end(); return 0; }
+      http.addHeader(F("Accept"), F("application/vnd.github.raw"));
+      if (got) http.addHeader(F("Range"), String(F("bytes=")) + got + '-');
+      int code = http.GET();
+      if (size < 0 && code == 404) { http.end(); return -1; }
+      if (code == (got ? 206 : 200)) {
+        int len = http.getSize();
+        if (size < 0) {                          // the first answer: the whole file
+          size = len;
+          if (size <= 0) { err = F("GitHub did not say how big the file is"); http.end(); return 0; }
+          if (!Update.begin(size)) { err = String(F("no room for it (")) + Update.getErrorString() + ")"; http.end(); return 0; }
+        } else if (len != (int)(size - got)) {
+          err = String(F("GitHub sent the rest of the file with the wrong length (")) + len + ")";
+          http.end();
+          Update.end();
+          return 0;
+        }
+        WiFiClient* st = http.getStreamPtr();
+        uint32_t lastData = millis();
+        while (got < (size_t)size) {
+          int n = st->available();
+          if (n > 0) {
+            size_t want = min(min((size_t)n, sizeof(buf)), (size_t)size - got);
+            size_t r = st->read(buf, want);
+            if (r && Update.write(buf, r) != r) {
+              err = String(F("writing it to the flash failed (")) + Update.getErrorString() + ")";
+              http.end();
+              Update.end();
+              return 0;
+            }
+            got += r;
+            lastData = millis();
+          } else if (!st->connected()) {
+            why = F("the connection closed");
+            break;
+          } else if (millis() - lastData > STALL_MS) {
+            why = F("no data for 20 s");
+            break;
+          } else {
+            delay(1);
+          }
+        }
+      } else if (code > 0) {
+        why = String(F("GitHub answered HTTP ")) + code;
+        if (code < 500 && code != 429) {          // not a passing trouble: no point asking again
+          err = why;
+          http.end();
+          if (size >= 0) Update.end();
+          return 0;
+        }
+      } else {
+        why = String(F("GitHub did not answer (")) + HTTPClient::errorToString(code) + ")";
+      }
+      http.end();
+    }
+    if (size >= 0 && got >= (size_t)size) break;
+    if (resumes++ >= MAX_RESUMES) {
+      err = size < 0 ? why
+                     : String(F("the download stopped at ")) + got + F(" of ") + size + F(" bytes, ") + MAX_RESUMES +
+                           F(" times (") + why + ")";
+      if (size >= 0) Update.end();
+      return 0;
+    }
+    Serial.printf_P(PSTR("update: %s at %u of %d bytes, trying again\n"), why.c_str(), (unsigned)got, size);
+    delay(2000);
   }
   if (!Update.end()) { err = String(F("the file was not accepted (")) + Update.getErrorString() + ")"; return 0; }
+  if (resumes) logEvent(LOG_INFO, String(F("Update ")) + tag + F(": the download was resumed ") + resumes +
+                                  (resumes == 1 ? F(" time") : F(" times")));
   return 1;
 }
 
