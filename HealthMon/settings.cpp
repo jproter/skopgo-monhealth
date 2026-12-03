@@ -264,6 +264,7 @@ void factoryReset() {
   LittleFS.remove(FILE_NAME);
   LittleFS.remove("/silence.txt");
   webSessionsClear();
+  historyClear();
   for (uint8_t i = 0; i < 3; i++) {             // three full blinks: it's done
     displayAll(true);
     delay(250);

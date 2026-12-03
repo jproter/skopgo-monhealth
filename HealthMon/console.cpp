@@ -506,7 +506,7 @@ static void handle(String in) {
           if (consoleInPortal) { Serial.println(F("  It's already open: join it and go to http://192.168.4.1")); draw(); }
           else { Serial.println(F("  Opening the setup hotspot...")); consoleWantsPortal = true; }
           return;
-        case 10: Serial.println(F("  Restarting...")); delay(100); ESP.restart(); return;
+        case 10: Serial.println(F("  Restarting...")); historyFlush(); delay(100); ESP.restart(); return;
         case 11: go(A_FACTORY); return;
         case 12:
           if (cfg.webHash.isEmpty()) { Serial.println(F("  There's no password: the next sign-in sets one.")); draw(); return; }

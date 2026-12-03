@@ -152,9 +152,11 @@ void runCheck() {
   render();
   for (uint8_t i = 0; i < MAX_DEVICES; i++) {
     const Device& d = cfg.dev[i];
-    if (!d.enabled || d.url.isEmpty()) continue;
+    if (!d.enabled || d.url.isEmpty()) { historyIdle(i); continue; }
     String detail;
+    uint32_t startedMs = millis();
     Status s = checkConfirmed(i, detail);
+    historyNoteCheck(i, lastStatus[i], s, startedMs);
     lastStatus[i] = s;
     lastDetail[i] = detail;
     if (consoleLog)
@@ -229,6 +231,7 @@ void setup() {
   displayInit(cfg.brightness, cfg.wiring);
   displaySetRotation(cfg.rotation);
   silenceLoad();
+  historyBegin();                                 // failures still open when the board went down: "reset"
   if (rstEraseConfirmed()) factoryReset();         // RST pressed while the X flashed: never returns
   Serial.printf_P(PSTR("Wiring: %s\n"), wiringName(cfg.wiring));
   if (presses) Serial.printf_P(PSTR("RST pressed %u time%s\n"), presses, presses == 1 ? "" : "s");
@@ -283,6 +286,7 @@ void loop() {
     return;
   }
   if (!checkedOnce || millis() - lastCheckAt >= cfg.checkEverySec * 1000UL) runCheck();
+  historyPoll();
   updateLoop();
   consolePoll();
   buttonPoll();

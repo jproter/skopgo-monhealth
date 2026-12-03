@@ -60,6 +60,8 @@ static String js(const String& s) {
 
 static const char* jb(bool b) { return b ? "true" : "false"; }
 
+String jsonString(const String& s) { return js(s); }
+
 static void sendJson(int code, const String& body) {
   server.sendHeader(F("Cache-Control"), F("no-store"));
   server.send(code, F("application/json"), body);
@@ -738,6 +740,16 @@ static void handleUpdateNow() {
 }
 
 // Every release on GitHub, newest version first, so one can be picked: newer, or older to go back.
+// The failure log and each device's uptime (history.cpp), sent in pieces: the log alone can be a few KB.
+static void handleHistory() {
+  if (!guard()) return;
+  server.sendHeader(F("Cache-Control"), F("no-store"));
+  server.setContentLength(CONTENT_LENGTH_UNKNOWN);
+  server.send(200, F("application/json"), String());
+  historyJson([](const String& part) { server.sendContent(part); });
+  server.sendContent(String());
+}
+
 static void handleReleases() {
   if (!guard()) return;
   Release r[12];
@@ -872,6 +884,7 @@ void webBegin(bool setupHotspot) {
     server.on("/api/display-test", HTTP_POST, handleDisplayTest);
     server.on("/api/update-now", HTTP_POST, handleUpdateNow);
     server.on("/api/releases", HTTP_GET, handleReleases);
+    server.on("/api/history", HTTP_GET, handleHistory);
     server.on("/api/install", HTTP_POST, handleInstall);
     server.on("/api/restart", HTTP_POST, handleRestart);
     server.on("/api/factory", HTTP_POST, handleFactory);
@@ -905,7 +918,7 @@ void webPoll() {
     pendingTest = false;
     displayTest();
   }
-  if (pendingRestart && now - pendingAt > 1000) ESP.restart();
+  if (pendingRestart && now - pendingAt > 1000) { historyFlush(); ESP.restart(); }
   if (pendingFactory && now - pendingAt > 1000) factoryReset();
   busy = false;
 }

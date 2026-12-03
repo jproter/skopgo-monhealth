@@ -221,15 +221,47 @@ static bool validTag(const String& tag) {
   return dots == 2 && tag[tag.length() - 1] != '.';
 }
 
+// GitHub answers a release file's address with a redirect to a signed address on its file host (about 900
+// characters). It is looked up here, on a connection of its own, so a failure says which step went wrong and how; the
+// download then starts straight at the file host.
+static String fileAddress(const String& tag, String& err) {
+  String url = "https://github.com/" UPDATE_REPO "/releases/download/" + tag + "/" UPDATE_ASSET;
+  QuietTls client;
+  HTTPClient http;
+  http.setTimeout(10000);
+  http.setReuse(false);
+  http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
+  http.setUserAgent("skopgo-monhealth/" FW_VERSION);
+  if (!http.begin(client, url)) { err = F("could not start the request"); return String(); }
+  const char* keys[] = {"Location"};
+  http.collectHeaders(keys, 1);
+  int code = http.GET();
+  String location = http.header("Location");
+  http.end();
+  if (code == 200) return url;                   // served from github.com itself
+  if ((code == 301 || code == 302 || code == 307 || code == 308) && location.startsWith("https://")) return location;
+  if (code <= 0) err = String(F("GitHub did not answer (")) + HTTPClient::errorToString(code) + ")";
+  else if (code == 404) err = String(F("GitHub has no ")) + UPDATE_ASSET + F(" in ") + tag + F(" (HTTP 404)");
+  else if (code >= 300 && code < 400) err = String(F("GitHub's redirect (HTTP ")) + code + F(") came without an address");
+  else err = String(F("GitHub answered HTTP ")) + code;
+  return String();
+}
+
 String updateTo(const String& tag) {
   if (WiFi.status() != WL_CONNECTED) return setResult("Not connected to Wi-Fi");
   if (!validTag(tag)) return setResult(String(F("Not a release: ")) + tag);
   Serial.printf_P(PSTR("update: installing %s over %s\n"), tag.c_str(), FW_VERSION);
   displayShow(ARROW_DOWN);
+  historyFlush();                                // the uptime of the hour under way, before the restart
+  String err;
+  String url = fileAddress(tag, err);
+  auto memory = []() {
+    return String(F(" [free memory ")) + ESP.getFreeHeap() + F(", biggest block ") + ESP.getMaxFreeBlockSize() + "]";
+  };
+  if (url.isEmpty()) return setResult(String(F("Installing ")) + tag + F(" failed: ") + err + memory());
   QuietTls client;
   ESPhttpUpdate.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
   ESPhttpUpdate.rebootOnUpdate(true);
-  String url = "https://github.com/" UPDATE_REPO "/releases/download/" + tag + "/" UPDATE_ASSET;
   // While the new firmware is written to flash and handed to the boot loader, nothing else of ours runs: the display
   // timer and the tap sensor pause (the display keeps its image), and the RST note's timer stops, since it wrote into
   // the RTC memory where the boot loader's instruction waits for the restart.
@@ -240,7 +272,8 @@ String updateTo(const String& tag) {
   rstClockPause(false);
   // On success the board restarts inside update() and never gets here.
   if (r == HTTP_UPDATE_NO_UPDATES) return setResult(String(F("No update offered for ")) + tag);
-  return setResult(String(F("Installing ")) + tag + " failed: " + ESPhttpUpdate.getLastErrorString());
+  return setResult(String(F("Installing ")) + tag + F(" failed at the file host: ") + ESPhttpUpdate.getLastErrorString() +
+                   memory());
 }
 
 String updateNow() {

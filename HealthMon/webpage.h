@@ -118,6 +118,12 @@ nav a{flex:none;margin:0;padding:8px 12px;font-size:14px}
 @media(max-width:600px){.item{flex-wrap:wrap}.item .d{max-width:none;text-align:left;width:100%}}
 .list.wrap .d{white-space:normal;max-width:58%}
 .empty{padding:30px 16px;text-align:center;color:var(--muted)}
+.tblw{overflow-x:auto;border:1px solid var(--line);border-radius:12px}
+.tbl{width:100%;border-collapse:collapse;font-size:14px}
+.tbl th{text-align:left;font-size:12px;font-weight:650;color:var(--muted);padding:9px 14px;background:var(--soft);white-space:nowrap}
+.tbl td{padding:10px 14px;border-top:1px solid var(--line);white-space:nowrap}
+.tbl .num{text-align:right;font-variant-numeric:tabular-nums}
+.tbl td.ok{color:var(--ok)}.tbl td.alarm{color:var(--alarm)}.tbl td.down{color:var(--down)}.tbl td.off{color:var(--muted)}
 .dev{border:1px solid var(--line);border-radius:14px;padding:14px;background:var(--soft)}
 .dev+.dev{margin-top:12px}
 .dtop{display:flex;align-items:center;gap:12px;margin-bottom:12px}.dtop input{font-weight:650}
@@ -250,6 +256,14 @@ dialog::backdrop{background:rgba(10,15,30,.5)}
    <div class="card" style="margin-top:18px">
     <div class="head"><div><h2>Devices</h2><p class="muted small" id="devSum"></p></div><a class="btn" href="#devices">Edit</a></div>
     <div class="list" id="stList"></div>
+   </div>
+   <div class="card" style="margin-top:18px">
+    <div class="head"><div><h2>Uptime</h2><p class="muted small">How much of the time each device answered (OK or alarm), from the board's own checks. Kept through restarts; times the board was off don't count.</p></div></div>
+    <div class="tblw"><table class="tbl" id="upTbl"></table></div>
+   </div>
+   <div class="card" style="margin-top:18px">
+    <div class="head"><div><h2>Recent failures</h2><p class="muted small">Alarms and offline times, newest first: the last 50 from the past 7 days. <b>Reset</b>: the board restarted while the device was still failing, so when it ended isn't known.</p></div></div>
+    <div class="tblw"><table class="tbl" id="evTbl"></table></div>
    </div>
   </section>
 
@@ -423,7 +437,7 @@ const H=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt
 const icon=n=>`<svg class="i"><use href="#i-${n}"/></svg>`;
 const PAGES=['status','devices','network','display','updates','access','system'];
 const PAGE_FW=')HTML" FW_VERSION R"HTML(';
-let S=null,INFO={},cur='status',poll=null,tt=null;
+let S=null,INFO={},cur='status',poll=null,tt=null,HIST=null,hTick=0;
 
 async function api(path,data){
  const o={method:data?'POST':'GET',headers:{'X-HM':'1'},cache:'no-store'};
@@ -523,10 +537,27 @@ function showApp(){$('#auth').hidden=true;$('#app').hidden=false;go(location.has
 function go(p){if(!PAGES.includes(p))p='status';cur=p;
  PAGES.forEach(x=>$('#p-'+x).hidden=x!==p);$$('nav a').forEach(a=>a.classList.toggle('on',a.dataset.p===p));
  if(location.hash!=='#'+p)history.replaceState(null,'','#'+p);window.scrollTo(0,0);
- clearInterval(poll);if(p==='status')poll=setInterval(()=>load().catch(()=>{}),5000);
+ clearInterval(poll);if(p==='status'){hist();poll=setInterval(()=>{load().catch(()=>{});if(++hTick%12===0)hist()},5000)}
  if(CAL)calStop();if(p==='display'){live();poll=setInterval(live,1000)}
  if(S){common();FILL[p]()}load(true).catch(()=>{})}
 async function load(fill){S=await api('/api/state');common();if(cur==='status')FILL.status();else if(fill)FILL[cur]();}
+
+// The failure log and uptime: when Status opens, then every minute.
+async function hist(){try{HIST=await api('/api/history');histFill()}catch(e){}}
+function pctTxt(v){return v==null?'—':v>=10000?'100%':(v/100).toFixed(v>=9900?2:1)+'%'}
+function pctCls(v){return v==null?'off':v>=9990?'ok':v>=9500?'alarm':'down'}
+function dur(s){s=Math.max(0,Math.round(s));if(s<60)return s+' s';if(s<3600)return Math.round(s/60)+' min';
+ const d=Math.floor(s/86400),h=Math.floor(s%86400/3600),m=Math.floor(s%3600/60);return d?d+' d '+h+' h':h+' h '+m+' min'}
+function when(e){return new Date(e*1000).toLocaleString(undefined,{month:'short',day:'numeric',hour:'2-digit',minute:'2-digit'})}
+function histFill(){if(!HIST)return;const u=HIST.uptime,ev=HIST.events.slice().sort((a,b)=>b.start-a.start);
+ $('#upTbl').innerHTML=u.length?'<tr><th>Device</th><th class="num">24 hours</th><th class="num">7 days</th><th class="num">30 days</th></tr>'+
+  u.map(d=>`<tr><td>${H(d.name)}${d.on?'':' <span class="muted small">(not monitored)</span>'}</td>${[d.d1,d.d7,d.d30].map(v=>`<td class="num ${pctCls(v)}">${pctTxt(v)}</td>`).join('')}</tr>`).join('')
+  :'<tr><td class="empty" colspan="4">No devices yet.</td></tr>';
+ $('#evTbl').innerHTML=ev.length?'<tr><th>Device</th><th>Failure</th><th>Detected</th><th>Resolved</th><th class="num">Lasted</th></tr>'+
+  ev.map(e=>{const k=e.worst==='DOWN'?['down','Offline']:['alarm','Alarm'],r=e.end==null?'<span class="pill '+k[0]+'">Still failing</span>':e.end==='reset'?'<span class="pill">Reset</span>':H(when(e.end)),
+   l=e.end==null?dur(HIST.now-e.start)+' so far':e.end==='reset'?'—':dur(e.end-e.start);
+   return`<tr><td>${H(e.name)}</td><td class="${k[0]}">${k[1]}</td><td>${H(when(e.start))}</td><td>${r}</td><td class="num">${l}</td></tr>`}).join('')
+  :'<tr><td class="empty" colspan="5">No failures in the past 7 days.</td></tr>'}
 
 function common(){if(S.fw!==PAGE_FW){if(!sessionStorage.hmFw||sessionStorage.hmFw!==S.fw){sessionStorage.hmFw=S.fw;location.reload();return}}else sessionStorage.removeItem('hmFw');
  $('#bTag').textContent=S.ap.ssid;$('#fFw').textContent='Firmware '+S.fw;

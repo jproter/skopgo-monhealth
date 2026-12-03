@@ -57,6 +57,17 @@ Devices are set on each board (settings page or serial menu). A new board, or on
 
 They're in `settingsDefaults()` in `HealthMon/settings.cpp`.
 
+### Uptime and recent failures
+
+The Status page shows, for each device, how much of the time it answered (OK or alarm) over the last 24 hours, 7 days and 30 days, and a log of recent failures:
+
+- **A failure** starts when a device that was OK is confirmed in alarm or offline (after the retries above; it's dated from the first failed try), and ends when it's OK again. Alarm and offline in between are one failure, shown as the worse of the two.
+- **Resolved** is when it was OK again, *Still failing* while it lasts, or **Reset** when the board restarted (an update, RST, a power cut, a crash) while the device was still failing: at start-up every failure still open is closed as *Reset*.
+- Kept: the last 50 failures, and of those only the ones from the past 7 days.
+- **Uptime** is measured from the board's own checks: the time between two checks counts as up when the earlier one found the device answering. While the board is off, or in the setup hotspot for long, nothing counts. The hour under way is saved every 10 minutes and before a planned restart, so a power cut loses at most 10 minutes of it. Changing a device's URL starts its uptime again.
+
+Both are kept in the flash (`/events.txt`, `/uptime.bin`, about 10 KB) and need the internet time: a failure that starts and ends before the board knows the time isn't logged. A factory reset clears them.
+
 ## Wiring
 
 ### Wemos D1 mini soldered onto the module (default)
@@ -236,7 +247,7 @@ Serial menu 1 prints the stack peak and the free memory; with the live check log
 
 | Page | What's in it |
 |---|---|
-| Status | Overall result, when it last checked, Wi-Fi, address, signal and time, each device's last answer, the silence. **Check now**, **Show IP on display**, **Show errors on display**, **Silence errors** / **End silence**. |
+| Status | Overall result, when it last checked, Wi-Fi, address, signal and time, each device's last answer, the silence. **Check now**, **Show IP on display**, **Show errors on display**, **Silence errors** / **End silence**. Then each device's uptime and the recent failures (below). |
 | Devices | Up to 10, each with a name, URL, check type, slow limit (web pages) and an on/off switch. Add and remove. |
 | Network | The Wi-Fi to join, picked from a scan or typed in, and the setup hotspot's name and password. |
 | Display | Brightness (0–15), image rotation (0°, 90°, 180° or −90°), seconds between checks, the top-right LED while checking, the blink types and the status images, the display test, and the tap sensor and silence rules. |
@@ -309,7 +320,9 @@ Devices update from the releases of this repository (`jproter/skopgo-monhealth`)
 
 The same `HealthMon.bin` runs on the D1 mini and the NodeMCU: both have 4 MB of flash and the same pins. Each board's wiring comes from its settings.
 
-**Boards on 2.0.0 to 3.1.0 often fail to install an update** and restart on their old version. The RST button's note in the RTC memory sat where the boot loader keeps its "copy the new firmware" instruction, and its 0.2 s timer often overwrote that instruction between the download and the restart. 3.1.1 moves the note and pauses every timer and interrupt of its own while an update installs. On an older board, try **Update now** again until it takes; after that, updates work every time.
+**Boards on 2.0.0 to 3.1.0 can't install an update by themselves**: they restart on their old version, or crash during the download. The RST button's note in the RTC memory sat where the boot loader keeps its "copy the new firmware" instruction, and its 0.2 s timer overwrote that instruction between the download and the restart; the display's timer also ran while the new firmware was written to flash. 3.1.1 moves the note and pauses every timer and interrupt of its own while an update installs. Such a board needs 3.1.1 or later flashed by USB once (see *Building and flashing by USB*); after that, updates install from GitHub.
+
+When an install fails, the message says which step: GitHub's answer for the release file (`GitHub answered HTTP …`), or the download from GitHub's file host (`failed at the file host: …`), with the free memory at that moment.
 
 ### By hand: picking a version, or going back
 
@@ -379,6 +392,7 @@ Switch on menu 8, *Live check log*, to see each check, for example `[check] JOTA
 | `HealthMon/HealthMon.ino` | Start-up, the start-up window, joining Wi-Fi, the check loop, what the display shows |
 | `HealthMon/button.cpp` | RST presses and holds, the Flash button, showing the IP address |
 | `HealthMon/taps.cpp` | The tap sensor, the error list, the silence and its rules |
+| `HealthMon/history.cpp` | The failure log and each device's uptime (24 h, 7 days, 30 days), kept in the flash |
 | `HealthMon/display.cpp` | MAX7219 driver, pins for each wiring, orientation, the shapes, the font and scrolling text |
 | `HealthMon/monitor.cpp` | Asking one device and judging its answer |
 | `HealthMon/quiettls.h` | The HTTPS client: the display timer and the tap sensor pause while it connects (BearSSL's stack, enlarged at start-up, is in `monitor.cpp`) |

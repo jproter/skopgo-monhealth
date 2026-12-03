@@ -1,6 +1,7 @@
 // Shared declarations for the HealthMon modules.
 #pragma once
 #include <Arduino.h>
+#include <functional>
 #include "version.h"
 
 #define UPDATE_REPO   "jproter/skopgo-monhealth"   // GitHub repository whose releases carry HealthMon.bin
@@ -141,6 +142,16 @@ void portalRun(PortalReason why);      // the setup hotspot; never returns
 void webBegin(bool setupHotspot);      // serve the page (it always asks for the page's password)
 void webPoll();                        // call often
 void webSessionsClear();               // sign everyone out (factory reset)
+String jsonString(const String& s);    // s as a quoted, escaped JSON string
+
+// ---------------------------------------------------------------- history.cpp: failure log and uptime
+void historyBegin();                   // at start-up: failures still open before the restart become "reset"
+void historyNoteCheck(uint8_t i, Status before, Status now, uint32_t startedMs);   // after each confirmed check
+void historyIdle(uint8_t i);           // device i isn't checked (switched off or removed)
+void historyPoll();                    // call often: starts once the time is known, saves the uptime every 10 min
+void historyFlush();                   // before a planned restart: saves the hour under way
+void historyClear();                   // factory reset
+void historyJson(const std::function<void(const String&)>& out);   // the log and the uptime, for the settings page
 
 // ---------------------------------------------------------------- buttons (button.cpp)
 uint8_t rstBegin();                    // first thing at start-up: RST presses in a row that led here (0 = none)
