@@ -459,7 +459,7 @@ static void glitchHunt() {
   uint32_t t0 = millis();
   while (millis() - t0 < 15000) delay(10);
   Serial.println(F("  Done. Restarting to turn the radio back on..."));
-  restartPlanned();
+  restartPlanned(WHY_RADIO);
 }
 
 static void go(Menu m) { menu = m; draw(); }
@@ -505,7 +505,7 @@ static void handle(String in) {
           if (consoleInPortal) { Serial.println(F("  It's already open: join it and go to http://192.168.4.1")); draw(); }
           else { Serial.println(F("  Opening the setup hotspot...")); consoleWantsPortal = true; }
           return;
-        case 10: Serial.println(F("  Restarting...")); restartPlanned();
+        case 10: Serial.println(F("  Restarting...")); restartPlanned(WHY_MENU);
         case 11: go(A_FACTORY); return;
         case 12:
           if (cfg.webHash.isEmpty()) { Serial.println(F("  There's no password: the next sign-in sets one.")); draw(); return; }
@@ -714,7 +714,7 @@ static void handle(String in) {
       cfg.wiring = w;
       save();
       Serial.println(F("  Restarting to use it..."));
-      restartPlanned();
+      restartPlanned(WHY_SETTING);
     }
 
     case A_BRIGHT:

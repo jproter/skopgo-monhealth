@@ -1,14 +1,16 @@
-// The failure log and each device's uptime, both kept in the flash so they outlive a restart.
+// The log and each device's uptime, both kept in the flash so they outlive a restart.
 //
-// Failure log (/events.txt), one line per failure, oldest first:  start,end,worst,name
-//   start  when the failure was first confirmed (Unix time)
-//   end    when the device was OK again; 0 = still failing; 1 = the board restarted first ("reset")
-//   worst  2 = alarm, 3 = down (the Status values), the worst seen during the failure
+// Log (/events.txt), one line per entry, oldest first:  start,end,kind,text
+//   kind   2 = alarm, 3 = down (the Status values): a device's failure, the worst seen during it; text = its name
+//          10 restart, 11 update, 12 error, 13 info (LogKind): something the board did or ran into; end = start
+//   start  when it happened; for a failure, when it was first confirmed (Unix time)
+//   end    for a failure, when the device was OK again; 0 = still failing; 1 = the board restarted first ("reset")
+// Each start-up adds a line saying why the board started (power, RST, a crash, a planned restart, a new firmware).
 // A failure starts when a device that was OK (or not yet checked) is confirmed in alarm or down, and ends when it is
 // OK again; alarm <-> down in between is the same failure. At start-up every line still failing becomes "reset": the
 // board can't know what happened while it was off. Except after a planned restart (restartPlanned: the Restart button,
 // a setting that needs one, an update): a note in the RTC memory lists the failures under way, and those carry on
-// (the next check ends them or not). Kept: the last 50, and of those only the ones from the last 7 days.
+// (the next check ends them or not). Kept: the last 7 days (at most 200 lines).
 //
 // Uptime (/uptime.bin): the time between two checks of a device counts as up when the earlier check found it answering
 // (OK or alarm), down when it found it down. Gaps longer than CAP_SECS (the board off, the setup hotspot) count as
@@ -37,7 +39,7 @@ static bool failing(Status s) { return s == ST_ALARM || s == ST_DOWN; }
 // ================================================================ failure log
 static const char*    EVENTS_FILE = "/events.txt";
 static const char*    EVENTS_TMP  = "/events.tmp";
-static const uint8_t  KEEP_EVENTS = 50;
+static const uint16_t KEEP_EVENTS = 200;
 static const uint32_t KEEP_SECS   = 7UL * 86400UL;
 static const uint32_t END_RESET   = 1;
 
@@ -51,11 +53,11 @@ struct Open {                                    // a device's failure under way
 };
 static Open open_[MAX_DEVICES];
 
-static String eventLine(uint32_t start, uint32_t end, uint8_t worst, const String& name) {
+static String eventLine(uint32_t start, uint32_t end, uint8_t kind, const String& name) {
   String n = name;
   n.replace("\n", " ");
   n.replace("\r", " ");
-  return String(start) + ',' + end + ',' + worst + ',' + n;
+  return String(start) + ',' + end + ',' + kind + ',' + n;
 }
 
 static bool parseEvent(const String& l, uint32_t& start, uint32_t& end, uint8_t& worst, String* name) {
@@ -277,16 +279,41 @@ static void upNoteCheck(uint8_t i, Status before, time_t now) {
   lastAt[i] = now;
 }
 
+// ================================================================ other log entries
+static const uint8_t MAX_PENDING = 8;
+struct Pending { uint32_t ms; uint8_t kind; String text; };
+static Pending pending[MAX_PENDING];             // entries from before the internet time was known
+static uint8_t pendingCount = 0;
+
+void logEvent(LogKind kind, const String& text) {
+  Serial.printf_P(PSTR("log: %s\n"), text.c_str());
+  time_t now = nowEpoch();
+  if (now) rewriteEvents([](String&) {}, eventLine(now, now, kind, text));
+  else if (pendingCount < MAX_PENDING) pending[pendingCount++] = {millis(), kind, text};
+}
+
+static void writePending(time_t now) {
+  for (uint8_t i = 0; i < pendingCount; i++) {
+    uint32_t t = now - (millis() - pending[i].ms) / 1000;
+    rewriteEvents([](String&) {}, eventLine(t, t, pending[i].kind, pending[i].text));
+    pending[i] = Pending();
+  }
+  pendingCount = 0;
+}
+
 // ================================================================ planned restarts
 // In 4-byte blocks of the RTC user memory (it survives a restart, not a power cut). 0-31: the boot loader's; 32-57:
 // the sign-ins (portal.cpp); 64-71: the RST note (button.cpp).
 static const uint32_t PLAN_BLOCK = 80;
-static const uint32_t PLAN_MAGIC = 0x484D5031;   // "HMP1"
+static const uint32_t PLAN_MAGIC_OLD = 0x484D5031;   // "HMP1", 3.2.2: no reason kept
+static const uint32_t PLAN_MAGIC = 0x484D5032;       // "HMP2"
 struct PlanNote {
   uint32_t magic;
   uint32_t start[MAX_DEVICES];                   // each slot's failure under way (its line's start); 0 = none
   uint32_t key[MAX_DEVICES];
-  uint32_t check;
+  uint32_t check;                                // (HMP1 ended here)
+  uint32_t why;                                  // RestartWhy
+  uint32_t check2;
 };
 
 static uint32_t planCheck(const PlanNote& p) {
@@ -294,14 +321,18 @@ static uint32_t planCheck(const PlanNote& p) {
   for (uint8_t i = 0; i < MAX_DEVICES; i++) h = (h ^ p.start[i]) * 16777619u ^ p.key[i];
   return h;
 }
+static uint32_t planCheck2(const PlanNote& p) { return (p.check ^ p.why) * 2654435761u + 0x51ED27u; }
 
-void restartPlanned() {
+void restartPlanned(RestartWhy why) {
   historyFlush();
   PlanNote p = {};
   p.magic = PLAN_MAGIC;
-  for (uint8_t i = 0; i < MAX_DEVICES; i++)
-    if (open_[i].worst && open_[i].written) { p.start[i] = open_[i].start; p.key[i] = open_[i].key; }
+  if (why != WHY_HOTSPOT)
+    for (uint8_t i = 0; i < MAX_DEVICES; i++)
+      if (open_[i].worst && open_[i].written) { p.start[i] = open_[i].start; p.key[i] = open_[i].key; }
   p.check = planCheck(p);
+  p.why = why;
+  p.check2 = planCheck2(p);
   ESP.rtcUserMemoryWrite(PLAN_BLOCK, (uint32_t*)&p, sizeof(p));
   delay(100);                                    // the serial port's last words
   ESP.restart();
@@ -310,10 +341,44 @@ void restartPlanned() {
 
 // The note, if the board is starting from a planned restart; it is used once.
 static bool takePlanNote(PlanNote& p) {
-  bool ok = ESP.rtcUserMemoryRead(PLAN_BLOCK, (uint32_t*)&p, sizeof(p)) && p.magic == PLAN_MAGIC && p.check == planCheck(p);
+  bool ok = ESP.rtcUserMemoryRead(PLAN_BLOCK, (uint32_t*)&p, sizeof(p)) && p.check == planCheck(p) &&
+            ((p.magic == PLAN_MAGIC && p.check2 == planCheck2(p)) || p.magic == PLAN_MAGIC_OLD);
+  if (ok && p.magic == PLAN_MAGIC_OLD) p.why = WHY_UNKNOWN;
   uint32_t zero[sizeof(PlanNote) / 4] = {0};
   ESP.rtcUserMemoryWrite(PLAN_BLOCK, zero, sizeof(zero));
   return ok && ESP.getResetInfoPtr()->reason == REASON_SOFT_RESTART;   // not a crash or a power cut since
+}
+
+// Why the board is starting, for the log. The firmware it ran before is kept in /fw.txt.
+static void logStart(bool planned, uint8_t why) {
+  String before;
+  File f = LittleFS.open("/fw.txt", "r");
+  if (f) { before = f.readStringUntil('\n'); before.trim(); f.close(); }
+  if (before != FW_VERSION) {
+    f = LittleFS.open("/fw.txt", "w");
+    if (f) { f.print(FW_VERSION "\n"); f.close(); }
+    String change = before.length() ? before + F(" → " FW_VERSION) : String(F(FW_VERSION));
+    String how = !planned ? F("flashed by USB") : why == WHY_UPLOAD ? F("uploaded on the page") : F("installed from GitHub");
+    logEvent(LOG_UPDATE, String(F("Firmware ")) + change + F(", ") + how);
+    return;
+  }
+  if (planned) {
+    static const char* const WHY[] = {"by the firmware", "from the page (Restart)", "from the serial menu",
+                                      "to use a new setting", "after an update", "after a firmware upload",
+                                      "after the radio test", "from the setup hotspot, back to monitoring"};
+    logEvent(LOG_RESTART, String(F("Restarted ")) + WHY[why < 8 ? why : 0]);
+    return;
+  }
+  const rst_info* r = ESP.getResetInfoPtr();
+  switch (r->reason) {
+    case REASON_DEFAULT_RST:     logEvent(LOG_RESTART, F("Powered on (plugged in, or after a power cut)")); break;
+    case REASON_EXT_SYS_RST:     logEvent(LOG_RESTART, F("Restarted by the RST button (or the USB port)")); break;
+    case REASON_EXCEPTION_RST:   logEvent(LOG_ERROR, String(F("Crashed (exception ")) + r->exccause + F(") and restarted")); break;
+    case REASON_WDT_RST:
+    case REASON_SOFT_WDT_RST:    logEvent(LOG_ERROR, F("Froze (watchdog) and restarted")); break;
+    case REASON_SOFT_RESTART:    logEvent(LOG_RESTART, F("Restarted by the firmware")); break;
+    default:                     logEvent(LOG_RESTART, String(F("Started (")) + ESP.getResetReason() + ")"); break;
+  }
 }
 
 // ================================================================ the rest of the firmware calls these
@@ -325,7 +390,7 @@ void historyBegin() {
   if (planned) Serial.println(F("history: planned restart, failures under way carry on"));
   rewriteEvents([&](String& l) {
     uint32_t s, e; uint8_t w; String n;
-    if (!parseEvent(l, s, e, w, &n) || e != 0) return;
+    if (!parseEvent(l, s, e, w, &n) || e != 0 || !failing((Status)w)) return;
     for (uint8_t i = 0; planned && i < MAX_DEVICES; i++) {
       if (p.start[i] != s || !p.key[i]) continue;
       Open& o = open_[i];
@@ -339,6 +404,7 @@ void historyBegin() {
     }
     l = eventLine(s, END_RESET, w, n);
   }, String());
+  logStart(planned, planned ? (uint8_t)p.why : (uint8_t)WHY_UNKNOWN);
 }
 
 // startedMs: when this check's first try began (a failure is dated from it, not from the retries that confirmed it).
@@ -381,6 +447,7 @@ void historyPoll() {
   time_t now = nowEpoch();
   if (!now) return;
   if (!upReady) upInit(now);
+  if (pendingCount) writePending(now);
   for (uint8_t i = 0; i < MAX_DEVICES; i++) {    // failures that began before the time was known
     Open& o = open_[i];
     if (o.worst && !o.written) {
@@ -443,10 +510,11 @@ void historyJson(const std::function<void(const String&)>& out) {
     if (!parseEvent(l, s, e, w, &n) || !recent(s, e, now)) continue;
     String j = first ? String('{') : String(F(",{"));
     first = false;
-    j += F("\"name\":");
+    static const char* const KIND[] = {"restart", "update", "error", "info"};
+    j += F("\"text\":");
     j += jsonString(n);
-    j += F(",\"worst\":\"");
-    j += statusName((Status)w);
+    j += F(",\"kind\":\"");
+    j += failing((Status)w) ? statusName((Status)w) : w >= LOG_RESTART && w <= LOG_INFO ? KIND[w - LOG_RESTART] : "info";
     j += F("\",\"start\":");
     j += s;
     j += F(",\"end\":");
@@ -495,6 +563,8 @@ void historyClear() {                            // factory reset
   LittleFS.remove(EVENTS_FILE);
   LittleFS.remove(UPTIME_FILE);
   for (uint8_t i = 0; i < MAX_DEVICES; i++) { open_[i] = Open(); accUp[i] = accSeen[i] = 0; lastAt[i] = 0; keys[i] = 0; }
+  for (uint8_t i = 0; i < pendingCount; i++) pending[i] = Pending();
+  pendingCount = 0;
   accHour = 0;
   upReady = false;
 }

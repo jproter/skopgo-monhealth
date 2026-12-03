@@ -25,6 +25,7 @@ static bool serverStarted = false;
 static PortalReason portalWhy = PORTAL_ASKED;
 static uint32_t lastHit = 0;
 static bool pendingUpdate = false, pendingRestart = false, pendingFactory = false, pendingTest = false;
+static RestartWhy pendingWhy = WHY_PAGE;
 static uint32_t pendingAt = 0;
 static String pendingInstall;           // a release chosen on the page, installed from webPoll
 bool consoleInPortal = false;
@@ -435,7 +436,7 @@ static void portalWifi() {
   uint8_t guests = WiFi.softAPgetStationNum();
   if (portalWhy == PORTAL_NO_WIFI && joined && !guests && now - lastHit > BACK_ONLINE_MS) {
     Serial.println(F("setup: Wi-Fi is back and nobody is using the hotspot, restarting into monitoring"));
-    ESP.restart();
+    restartPlanned(WHY_HOTSPOT);
   }
   if (!joined && staTrying && guests && now - staSince > 15000) {
     WiFi.disconnect();
@@ -709,6 +710,7 @@ static void handleWiring() {
   cfg.wiring = w;
   if (!settingsSave()) { fail(500, F("Could not write the settings file.")); return; }
   pendingRestart = true;
+  pendingWhy = WHY_SETTING;
   pendingAt = millis();
   ok(F("Saved. Restarting to use it…"));
 }
@@ -792,6 +794,7 @@ static void handleInstall() {
 static void handleRestart() {
   if (!guard()) return;
   pendingRestart = true;
+  pendingWhy = WHY_PAGE;
   pendingAt = millis();
   ok(F("Restarting…"));
 }
@@ -842,6 +845,7 @@ static void firmwareDone() {
   if (uploadError.length()) { fail(400, uploadError); return; }
   Serial.println(F("firmware: installed, restarting"));
   pendingRestart = true;
+  pendingWhy = WHY_UPLOAD;
   pendingAt = millis();
   ok(F("Installed. Restarting…"));
 }
@@ -920,7 +924,7 @@ void webPoll() {
     pendingTest = false;
     displayTest();
   }
-  if (pendingRestart && now - pendingAt > 1000) restartPlanned();
+  if (pendingRestart && now - pendingAt > 1000) restartPlanned(pendingWhy);
   if (pendingFactory && now - pendingAt > 1000) factoryReset();
   busy = false;
 }
@@ -938,6 +942,8 @@ void portalRun(PortalReason why) {
   WiFi.setOutputPower(8.5);                                 // the hotspot is for a phone nearby: less radio, fewer display upsets
   staBegin();
   timeSetup();
+  if (why == PORTAL_NO_WIFI) logEvent(LOG_ERROR, F("No Wi-Fi: the setup hotspot opened, monitoring paused"));   // (lost, or not set)
+  else logEvent(LOG_INFO, F("Setup hotspot opened"));
 
   webBegin(true);
   Serial.printf_P(PSTR("setup: hotspot \"%s\", open http://192.168.4.1\n"), cfg.apSsid.c_str());
@@ -949,10 +955,11 @@ void portalRun(PortalReason why) {
     consolePoll();
     buttonPoll();
     portalWifi();
+    historyPoll();                                          // log entries waiting for the internet time
     if (!displayScrolling()) displayShow(WIFI_ICON);
     if (cfg.wifiSsid.length() && millis() - lastHit > IDLE_RESTART_MS) {
       Serial.println(F("setup: idle, restarting into monitoring"));
-      ESP.restart();
+      restartPlanned(WHY_HOTSPOT);
     }
     delay(2);
   }

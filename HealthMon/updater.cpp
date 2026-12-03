@@ -39,6 +39,11 @@ static String setResult(const String& r) {
   return r;
 }
 
+static String failed(const String& r) {           // a failure: the Status page's log keeps it too
+  logEvent(LOG_ERROR, r);
+  return setResult(r);
+}
+
 String updateLastResult() { return result; }
 uint16_t updateResultSeq() { return resultSeq; }
 
@@ -216,7 +221,7 @@ static uint8_t readReleases(Release out[], uint8_t max, String& err);
 uint8_t updateReleases(Release out[], uint8_t max, String& err) {
   uint8_t n = readReleases(out, max, err);
   if (!n) {
-    setResult(String(F("Check failed: ")) + err);
+    failed(String(F("Update check failed: ")) + err);
   } else {
     String latest = out[0].tag;
     int c = compareVersions(latest, FW_VERSION);
@@ -298,7 +303,7 @@ static bool validTag(const String& tag) {
 // one: failures under way stay open in the log (history.cpp).
 static void installed(const String& tag) {
   Serial.printf_P(PSTR("update: %s written, restarting\n"), tag.c_str());
-  restartPlanned();
+  restartPlanned(WHY_UPDATE);
 }
 
 // From the "firmware" branch, through api.github.com, with 4 KB TLS buffers. Returns 1 when the firmware was written
@@ -353,14 +358,14 @@ static String fileAddress(const String& tag, String& err) {
 static String installFromReleaseFile(const String& tag) {
   String err;
   String url = fileAddress(tag, err);
-  if (url.isEmpty()) return setResult(String(F("Installing ")) + tag + F(" failed: ") + err + memoryText());
+  if (url.isEmpty()) return failed(String(F("Installing ")) + tag + F(" failed: ") + err + memoryText());
   QuietTls client;
   ESPhttpUpdate.setFollowRedirects(HTTPC_FORCE_FOLLOW_REDIRECTS);
   ESPhttpUpdate.rebootOnUpdate(false);           // the restart is ours: a planned one
   t_httpUpdate_return r = ESPhttpUpdate.update(client, url, FW_VERSION);
   if (r == HTTP_UPDATE_OK) installed(tag);
   if (r == HTTP_UPDATE_NO_UPDATES) return setResult(String(F("No update offered for ")) + tag);
-  return setResult(String(F("Installing ")) + tag + F(" failed at the file host: ") + ESPhttpUpdate.getLastErrorString() +
+  return failed(String(F("Installing ")) + tag + F(" failed at the file host: ") + ESPhttpUpdate.getLastErrorString() +
                    memoryText());
 }
 
@@ -379,7 +384,7 @@ String updateTo(const String& tag) {
   int r = installFromApi(tag, err);
   String out;
   if (r == 1) installed(tag);                    // never returns
-  else if (r == 0) out = setResult(String(F("Installing ")) + tag + F(" failed: ") + err + memoryText());
+  else if (r == 0) out = failed(String(F("Installing ")) + tag + F(" failed: ") + err + memoryText());
   else out = installFromReleaseFile(tag);        // restarts the board when it installs
   tlsQuiet(false);
   rstClockPause(false);
@@ -389,7 +394,7 @@ String updateTo(const String& tag) {
 String updateNow() {
   if (WiFi.status() != WL_CONNECTED) return setResult("Not connected to Wi-Fi");
   String tag, err;
-  if (!latestTag(tag, err)) return setResult(String(F("Update check failed: ")) + err);
+  if (!latestTag(tag, err)) return failed(String(F("Update check failed: ")) + err);
   if (compareVersions(tag, FW_VERSION) <= 0) {
     return setResult("Up to date (" FW_VERSION ", latest " + tag + ") at " + localTimeText());
   }

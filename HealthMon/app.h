@@ -150,7 +150,13 @@ void historyNoteCheck(uint8_t i, Status before, Status now, uint32_t startedMs);
 void historyIdle(uint8_t i);           // device i isn't checked (switched off or removed)
 void historyPoll();                    // call often: starts once the time is known, saves the uptime every 10 min
 void historyFlush();                   // before a planned restart: saves the hour under way
-[[noreturn]] void restartPlanned();     // a restart on purpose: failures under way are not marked "reset"
+// Why the firmware restarts the board; the log says so after the restart. All but WHY_HOTSPOT keep the failures under
+// way open (the hotspot means monitoring stopped for a while: those become "reset").
+enum RestartWhy : uint8_t { WHY_UNKNOWN, WHY_PAGE, WHY_MENU, WHY_SETTING, WHY_UPDATE, WHY_UPLOAD, WHY_RADIO, WHY_HOTSPOT };
+[[noreturn]] void restartPlanned(RestartWhy why);
+// The log on the Status page: besides device failures, these. Kept for 7 days.
+enum LogKind : uint8_t { LOG_RESTART = 10, LOG_UPDATE = 11, LOG_ERROR = 12, LOG_INFO = 13 };
+void logEvent(LogKind kind, const String& text);   // dated now, or once the internet time is known
 void historyClear();                   // factory reset
 void historyJson(const std::function<void(const String&)>& out);   // the log and the uptime, for the settings page
 

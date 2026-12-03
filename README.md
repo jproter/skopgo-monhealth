@@ -57,17 +57,27 @@ Devices are set on each board (settings page or serial menu). A new board, or on
 
 They're in `settingsDefaults()` in `HealthMon/settings.cpp`.
 
-### Uptime and recent failures
+### Uptime and the log
 
-The Status page shows, for each device, how much of the time it answered (OK or alarm) over the last 24 hours, 7 days and 30 days, and a log of recent failures:
+The Status page shows, for each device, how much of the time it answered (OK or alarm) over the last 24 hours, 7 days and 30 days, and a **Log** of the past 7 days, newest first. Each row has a time, a type and what happened:
+
+| Type | When |
+|---|---|
+| **Alarm**, **Offline** | A device failed. The row says when it was OK again and how long it lasted, *still failing*, or that *the board restarted before it ended* (see below). |
+| **Restart** | The board started: powered on, the RST button (or the USB port), or a planned restart, with what asked for it (the page's **Restart**, the serial menu, a setting, an update, the setup hotspot going back to monitoring). |
+| **Update** | It started on a new firmware: installed from GitHub, uploaded on the page, or flashed by USB, with both versions. |
+| **Error** | A crash or the watchdog restarted it, an update check or install failed (with the free memory), Wi-Fi was lost for 10 s or more, or it opened the setup hotspot because it had no Wi-Fi. |
+| **Info** | The setup hotspot was opened on purpose. |
+
+About device failures:
 
 - **A failure** starts when a device that was OK is confirmed in alarm or offline (after the retries above; it's dated from the first failed try), and ends when it's OK again. Alarm and offline in between are one failure, shown as the worse of the two.
-- **Resolved** is when it was OK again, *Still failing* while it lasts, or **Reset** when the board restarted unexpectedly (RST, a power cut, a crash, the setup hotspot) while the device was still failing: at start-up every failure still open is closed as *Reset*.
-- A **planned restart** doesn't do that: **Restart** on the page or in the serial menu, a setting that needs a restart (Wi-Fi, wiring), and installing an update. Before restarting, the board notes the failures under way in its RTC memory (kept through a restart, cleared by a power cut), and after it they carry on as *Still failing* until a check finds the device OK again. If the board crashes or loses power instead, the note is ignored and those failures become *Reset* as usual.
-- Kept: the last 50 failures, and of those only the ones from the past 7 days.
+- When the board restarts unexpectedly (RST, a power cut, a crash, the setup hotspot) while a device is still failing, the failure is closed as *the board restarted before it ended*: it can't know what happened while it was off.
+- A **planned restart** doesn't do that: **Restart** on the page or in the serial menu, a setting that needs a restart (Wi-Fi, wiring), and installing an update. Before restarting, the board notes the failures under way in its RTC memory (kept through a restart, cleared by a power cut), and after it they carry on as *still failing* until a check finds the device OK again. If the board crashes or loses power instead, the note is ignored and those failures become *Reset* as usual.
+- Kept: the past 7 days (at most 200 rows).
 - **Uptime** is measured from the board's own checks: the time between two checks counts as up when the earlier one found the device answering. While the board is off, or in the setup hotspot for long, nothing counts. The hour under way is saved every 10 minutes and before a planned restart, so a power cut loses at most 10 minutes of it. Changing a device's URL starts its uptime again.
 
-Both are kept in the flash (`/events.txt`, `/uptime.bin`, about 10 KB) and need the internet time: a failure that starts and ends before the board knows the time isn't logged. A factory reset clears them.
+Both are kept in the flash (`/events.txt`, `/uptime.bin`, up to about 25 KB) and need the internet time. Rows from before the board knows it (the start-up row, for one) wait in memory and are dated once it does; a failure that starts and ends before then isn't logged. A factory reset clears them.
 
 ## Wiring
 
@@ -248,7 +258,7 @@ Serial menu 1 prints the stack peak and the free memory; with the live check log
 
 | Page | What's in it |
 |---|---|
-| Status | Overall result, when it last checked, Wi-Fi, address, signal and time, each device's last answer, the silence. **Check now**, **Show IP on display**, **Show errors on display**, **Silence errors** / **End silence**. Then each device's uptime and the recent failures (below). |
+| Status | Overall result, when it last checked, Wi-Fi, address, signal and time, each device's last answer, the silence. **Check now**, **Show IP on display**, **Show errors on display**, **Silence errors** / **End silence**. Then each device's uptime and the log (below). |
 | Devices | Up to 10, each with a name, URL, check type, slow limit (web pages) and an on/off switch. Add and remove. |
 | Network | The Wi-Fi to join, picked from a scan or typed in, and the setup hotspot's name and password. |
 | Display | Brightness (0–15), image rotation (0°, 90°, 180° or −90°), seconds between checks, the top-right LED while checking, the blink types and the status images, the display test, and the tap sensor and silence rules. |

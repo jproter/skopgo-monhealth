@@ -208,7 +208,12 @@ static void afterRstPress() {
 }
 
 static void watchWifi() {
-  if (wifiReady()) { wifiLostAt = 0; return; }
+  if (wifiReady()) {
+    if (wifiLostAt && millis() - wifiLostAt >= 10000)   // short drops are logged once it's back
+      logEvent(LOG_ERROR, String(F("Wi-Fi lost for ")) + (millis() - wifiLostAt) / 1000 + F(" s"));
+    wifiLostAt = 0;
+    return;
+  }
   uint32_t now = millis();
   if (!wifiLostAt) wifiLostAt = now ? now : 1;
   else if (now - wifiLostAt > WIFI_LOST_MS) {

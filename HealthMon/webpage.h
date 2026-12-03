@@ -49,6 +49,7 @@ input:focus,select:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--a
 .switch input:checked+span{background:var(--accent)}.switch input:checked+span:before{transform:translateX(18px)}
 .switch input:focus-visible+span{box-shadow:0 0 0 3px var(--accentSoft)}
 .trow{display:flex;align-items:center;justify-content:space-between;gap:16px}
+.nowrap{white-space:nowrap}
 .pill{display:inline-flex;align-items:center;gap:6px;font-size:12.5px;font-weight:650;padding:3px 10px;border-radius:99px;background:var(--idleSoft);color:var(--idle);white-space:nowrap}
 .pill:before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
 .pill.ok{background:var(--okSoft);color:var(--ok)}.pill.alarm{background:var(--alarmSoft);color:var(--alarm)}.pill.down{background:var(--downSoft);color:var(--down)}
@@ -123,6 +124,7 @@ nav a{flex:none;margin:0;padding:8px 12px;font-size:14px}
 .tbl th{text-align:left;font-size:12px;font-weight:650;color:var(--muted);padding:9px 14px;background:var(--soft);white-space:nowrap}
 .tbl td{padding:10px 14px;border-top:1px solid var(--line);white-space:nowrap}
 .tbl .num{text-align:right;font-variant-numeric:tabular-nums}
+.tbl td.wrap{white-space:normal;overflow-wrap:anywhere;min-width:240px}
 .tbl td.ok{color:var(--ok)}.tbl td.alarm{color:var(--alarm)}.tbl td.down{color:var(--down)}.tbl td.off{color:var(--muted)}
 .dev{border:1px solid var(--line);border-radius:14px;padding:14px;background:var(--soft)}
 .dev+.dev{margin-top:12px}
@@ -262,7 +264,7 @@ dialog::backdrop{background:rgba(10,15,30,.5)}
     <div class="tblw"><table class="tbl" id="upTbl"></table></div>
    </div>
    <div class="card" style="margin-top:18px">
-    <div class="head"><div><h2>Recent failures</h2><p class="muted small">Alarms and offline times, newest first: the last 50 from the past 7 days. <b>Reset</b>: the board restarted while the device was still failing, so when it ended isn't known.</p></div></div>
+    <div class="head"><div><h2>Log</h2><p class="muted small">The past 7 days, newest first: device failures, restarts, updates and errors.</p></div></div>
     <div class="tblw"><table class="tbl" id="evTbl"></table></div>
    </div>
   </section>
@@ -553,11 +555,12 @@ function histFill(){if(!HIST)return;const u=HIST.uptime,ev=HIST.events.slice().s
  $('#upTbl').innerHTML=u.length?'<tr><th>Device</th><th class="num">24 hours</th><th class="num">7 days</th><th class="num">30 days</th></tr>'+
   u.map(d=>`<tr><td>${H(d.name)}${d.on?'':' <span class="muted small">(not monitored)</span>'}</td>${[d.d1,d.d7,d.d30].map(v=>`<td class="num ${pctCls(v)}">${pctTxt(v)}</td>`).join('')}</tr>`).join('')
   :'<tr><td class="empty" colspan="4">No devices yet.</td></tr>';
- $('#evTbl').innerHTML=ev.length?'<tr><th>Device</th><th>Failure</th><th>Detected</th><th>Resolved</th><th class="num">Lasted</th></tr>'+
-  ev.map(e=>{const k=e.worst==='DOWN'?['down','Offline']:['alarm','Alarm'],r=e.end==null?'<span class="pill '+k[0]+'">Still failing</span>':e.end==='reset'?'<span class="pill">Reset</span>':H(when(e.end)),
-   l=e.end==null?dur(HIST.now-e.start)+' so far':e.end==='reset'?'—':dur(e.end-e.start);
-   return`<tr><td>${H(e.name)}</td><td class="${k[0]}">${k[1]}</td><td>${H(when(e.start))}</td><td>${r}</td><td class="num">${l}</td></tr>`}).join('')
-  :'<tr><td class="empty" colspan="5">No failures in the past 7 days.</td></tr>'}
+ const K={DOWN:['down','Offline'],ALARM:['alarm','Alarm'],restart:['','Restart'],update:['ok','Update'],error:['down','Error'],info:['','Info']};
+ $('#evTbl').innerHTML=ev.length?'<tr><th>When</th><th>Type</th><th>What</th></tr>'+
+  ev.map(e=>{const k=K[e.kind]||K.info,dev=e.kind==='DOWN'||e.kind==='ALARM',
+   t=!dev?H(e.text):'<b>'+H(e.text)+'</b> · '+(e.end==null?'still failing, '+dur(HIST.now-e.start)+' so far':e.end==='reset'?'the board restarted before it ended':'OK again after '+dur(e.end-e.start)+' ('+H(when(e.end))+')');
+   return`<tr><td class="nowrap">${H(when(e.start))}</td><td><span class="pill ${k[0]}">${k[1]}</span></td><td class="wrap">${t}</td></tr>`}).join('')
+  :'<tr><td class="empty" colspan="3">Nothing in the past 7 days.</td></tr>'}
 
 function common(){if(S.fw!==PAGE_FW){if(!sessionStorage.hmFw||sessionStorage.hmFw!==S.fw){sessionStorage.hmFw=S.fw;location.reload();return}}else sessionStorage.removeItem('hmFw');
  $('#bTag').textContent=S.ap.ssid;$('#fFw').textContent='Firmware '+S.fw;
