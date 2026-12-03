@@ -323,7 +323,7 @@ dialog::backdrop{background:rgba(10,15,30,.5)}
     <div class="actions"><button class="btn primary" id="bDisp">Save display</button></div>
    </div>
    <div class="card">
-    <div class="head"><div><h2>Status images</h2><p class="muted small">What the display shows for each result. Click an LED to switch it, or drag across several. With <b>Blink</b> on, the display alternates between the ON and OFF images, at the speed of the chosen blink type. The images are edited as built (0°); the image rotation above turns them only on the display. Dashed LEDs also light by themselves: top-right while a check runs, bottom-right while errors are silenced.</p></div></div>
+    <div class="head"><div><h2>Status images</h2><p class="muted small">What the display shows for each result, and at start-up until the first checks are done. Click an LED to switch it, or drag across several. With <b>Blink</b> on, the display alternates between the ON and OFF images, at the speed of the chosen blink type. The images are edited as built (0°); the image rotation above turns them only on the display. Dashed LEDs also light by themselves: top-right while a check runs, bottom-right while errors are silenced.</p></div></div>
     <span class="lbl">Blink types</span>
     <div class="btypes" id="bTypes"></div>
     <div id="indList" style="margin-top:16px"></div>
@@ -361,9 +361,11 @@ dialog::backdrop{background:rgba(10,15,30,.5)}
      <div class="item"><div class="m"><div class="t">All good image</div><div class="s">Default: smiley, steady</div></div><div class="d">Every monitored device is fine</div></div>
      <div class="item"><div class="m"><div class="t">Alarm image</div><div class="s">Default: bell with blinking rays</div></div><div class="d">A device is in alarm, none is down</div></div>
      <div class="item"><div class="m"><div class="t">Error image</div><div class="s">Default: flashing exclamation mark</div></div><div class="d">A device is down</div></div>
+     <div class="item"><div class="m"><div class="t">Start-up image</div><div class="s">Default: square on the outer LEDs, steady</div></div><div class="d">The board is starting, until its first checks are done</div></div>
+     <div class="item"><div class="m"><div class="t">Wi-Fi symbol, struck through, blinking</div></div><div class="d">The board lost its Wi-Fi: checks pause, each device keeps its last result</div></div>
      <div class="item"><div class="m"><div class="t">Wi-Fi symbol</div></div><div class="d">The setup hotspot is open</div></div>
      <div class="item"><div class="m"><div class="t">Down arrow</div></div><div class="d">Installing an update</div></div>
-     <div class="item"><div class="m"><div class="t">Top-right LED</div></div><div class="d">A check is running (as set above), or the 3 s start-up window</div></div>
+     <div class="item"><div class="m"><div class="t">Top-right LED</div></div><div class="d">A check is running (as set above)</div></div>
      <div class="item"><div class="m"><div class="t">Bottom-right LED</div></div><div class="d">Silenced errors are hidden (3 taps)</div></div>
     </div>
    </div>
@@ -488,10 +490,10 @@ function bars(r){const n=r>-60?4:r>-70?3:r>-80?2:1;return'<span class="bars">'+[
 
 function guide(){const ap=(S&&S.ap.ssid)||INFO.ap||'HealthMon-…',wired=(S?S.wiring:INFO.wiring)==1;
  const g=[['Press once','The board restarts and, once it is on Wi-Fi, scrolls its IP address across the display. Without Wi-Fi it opens the setup hotspot instead.'],
- ['Press twice','Press again while the display shows <b>1</b> (the first 3 seconds): the setup hotspot <b>'+H(ap)+'</b> opens. Join it and open <span class="mono">192.168.4.1</span>.'],
+ ['Press twice','Press again within 3 seconds, while the start-up image shows: the setup hotspot <b>'+H(ap)+'</b> opens. Join it and open <span class="mono">192.168.4.1</span>.'],
  ['Hold 10–20 s','Then let go. Once the board is back online it flashes an <b>X</b> for 8 s: press RST once more to erase every setting. The hold is timed with the internet clock, so it only works when the board was online before.'],
  ['No Wi-Fi','If the board can\'t join its network within 20 seconds of starting, or loses it for a minute, the setup hotspot opens by itself.']];
- if(wired)g.push(['Flash','A short press (0.5–2 s) scrolls the IP address. Pressed while the top-right LED is lit at start-up, it opens the setup hotspot.']);
+ if(wired)g.push(['Flash','A short press (0.5–2 s) scrolls the IP address. Pressed in the first 3 seconds after start-up, it opens the setup hotspot.']);
  const h=g.map(([k,t])=>`<div class="gi"><span class="gk">${k}</span><p>${t}</p></div>`).join('');$('#guideA').innerHTML=h;$('#guideB').innerHTML=h}
 
 function tLine(t){$('#tLast').textContent=!t.on?'Off: taps do nothing.':t.last?'Last: '+t.last+(t.last==1?' tap, ':' taps, ')+ago(t.ago)+'.':'No taps since the board started.'}
@@ -607,7 +609,7 @@ function devRow(d){const e=document.createElement('div');e.className='dev';
 function devCount(){const n=$$('#devList .dev').length;$('#devCount').textContent=n+' of 10';$('#bAdd').disabled=n>=10;
  if(!n)$('#devList').innerHTML='<div class="empty">No devices. Add one to start monitoring.</div>';else{const em=$('#devList .empty');if(em)em.remove()}}
 // ---- status images: a working copy, saved with "Save images"
-const IND_NAMES=['All good','Alarm','Error (down)'];
+const IND_NAMES=['All good','Alarm','Error (down)','Start-up'];
 let IND=[],PAINT=null;
 const fromHex=h=>[...Array(8)].map((_,r)=>parseInt(h.substr(r*2,2),16)||0);
 const toHex=a=>a.map(b=>(b&255).toString(16).padStart(2,'0')).join('');

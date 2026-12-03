@@ -2,6 +2,15 @@
 
 Each release's section below becomes its notes on GitHub. The release workflow refuses to publish a tag without one.
 
+## v3.5.0
+
+**A start-up image instead of the "1" and the corner dot.**
+
+- From power-up until the first round of checks is done, the display shows a start-up image. By default it's a square on the outermost LEDs, steady.
+- The start-up image is set on the settings page with the others (**Display → Status images → Start-up**): draw it, make it blink, try it on the display, or bring the default back.
+- The **1** after a RST press and the top-right dot during the first 3 s are gone. Pressing RST twice still opens the setup hotspot: press it again within 3 s, while the start-up image shows.
+- The Display page's "What the display shows" list now includes the start-up image and the struck-through Wi-Fi symbol.
+
 ## v3.4.0
 
 **Wi-Fi lost: the display says so instead of showing every device down.**

@@ -11,20 +11,20 @@ An ESP8266 board (Wemos D1 mini, or a NodeMCU) with a MAX7219 8×8 red LED matri
 | The board lost its Wi-Fi | The Wi-Fi symbol struck through, blinking 0.6 s on / 0.4 s off. The checks pause and every device keeps its last result (see *Without Wi-Fi*) |
 | Setup hotspot open | `192.168.4.1` rolls by once, then a Wi-Fi symbol, steady. Opened because the saved network can't be reached: the struck-through symbol, blinking, until it can be joined again |
 | Installing an update | Down arrow |
-| Start-up window (3 s) | Top-right LED; a **1** next to it after a RST press |
+| Starting, until the first round of checks is done | The start-up image: by default a square on the outermost LEDs, steady |
 | RST pressed once, then on Wi-Fi | The IP address rolls by once |
 | Tapped once / twice / three times | The error list rolls by / the IP address rolls by / the current errors are silenced (see *Tapping the box*) |
 | Errors silenced | The shape as if those devices were fine, and the bottom-right LED lit |
 | Factory reset | Every LED blinks three times |
 
-It checks every 15 s (configurable). The top-right LED lights while each check runs and for 0.3 s after it (it can also blink, or stay off). None of the default shapes use that LED.
+It checks every 15 s (configurable). The top-right LED lights while each check runs and for 0.3 s after it (it can also blink, or stay off). Of the default shapes, only the start-up square uses that LED.
 
 ### Status images
 
-The smiley, the bell and the exclamation mark above are only the defaults. On the settings page, **Display → Status images**:
+The smiley, the bell, the exclamation mark and the start-up square above are only the defaults. On the settings page, **Display → Status images**:
 
 - **Blink types:** three speeds, each with its own ON and OFF time (0.1 to 10 s). Defaults: type 1 = 2.0 s / 0.5 s, type 2 = 0.5 s / 0.5 s, type 3 = 0.2 s / 0.8 s.
-- **All good, Alarm, Error:** an 8×8 matrix like the display, where clicking an LED switches it (or drag across several). Tick **Blink** and pick a blink type, and a second matrix appears: the display then alternates between the ON and OFF images. **Try on display** shows the image on the box for 8 s before you save; **Default** brings the original back.
+- **All good, Alarm, Error, Start-up:** an 8×8 matrix like the display, where clicking an LED switches it (or drag across several). Tick **Blink** and pick a blink type, and a second matrix appears: the display then alternates between the ON and OFF images. **Try on display** shows the image on the box for 8 s before you save; **Default** brings the original back.
 - The images are edited as built (0°), whatever the image rotation: the rotation only turns them on the display. Two LEDs (dashed) also light by themselves: the top-right one during checks, the bottom-right one while errors are silenced.
 - **Top-right LED while checking** (in the first card, next to *Check every*): off, lit, or blinking with one of the three types.
 
@@ -143,7 +143,7 @@ The RST button restarts the board, so the board tells the presses apart when it 
 | Press | What happens |
 |---|---|
 | Once | The board restarts and, once it's on Wi-Fi, scrolls its IP address. Without Wi-Fi it opens the setup hotspot. |
-| Twice | Press again while the display shows **1** (the 3 s start-up window): the setup hotspot opens. |
+| Twice | Press again within 3 s (the start-up window, while the start-up image shows): the setup hotspot opens. |
 | Held 10 to 20 s, then let go | Once it's back online, the display flashes an **X** for 8 s. Press RST once more then: factory reset, every setting erased (the page's password included), and the board restarts into the setup hotspot. Without that press nothing is erased. |
 
 While RST is held the chip is stopped, so it can't time the hold itself. The board notes the internet time every 0.2 s, and after the next start-up, once it knows the time again, the gap is the hold. So the hold only works when the board was online with the time known before the press, and gets back online after it (it waits up to 20 s for the time). Otherwise a long hold counts as one press. Without Wi-Fi, use the factory reset on the settings page or in the serial menu instead.
@@ -155,7 +155,7 @@ Flashing over USB also stops the board for 10 to 20 s and ends with a reset on t
 | Press | What happens |
 |---|---|
 | 0.5 to 2 s, at any time | The IP address rolls by once (`192.168.4.1` while the hotspot is open) |
-| While the top-right LED is lit at power-up | The setup hotspot opens |
+| In the first 3 s after power-up | The setup hotspot opens |
 
 Holding Flash *before* power-up doesn't work: the ESP8266 then starts its own USB bootloader instead of this program. On a soldered D1 mini, D3 drives the display, so there's no Flash button.
 
@@ -400,7 +400,7 @@ The firmware also sends the module its whole set-up and every row again every 10
 
 ## Orientation
 
-At power-up only the top-right LED lights. If a different corner lights, or the shapes come out sideways or mirrored, change `TRANSPOSE`, `FLIP_X` and `FLIP_Y` at the top of `HealthMon/display.cpp`.
+The default start-up square looks the same any way round, so check with the smiley or with **Try on display**. If the shapes come out sideways or mirrored, or the dashed corner LEDs light in another corner, change `TRANSPOSE`, `FLIP_X` and `FLIP_Y` at the top of `HealthMon/display.cpp`.
 
 If the matrix is mounted turned, set **Image rotation** (settings page **Display**, or serial menu 5 → 3) instead of rebuilding: 0°, 90° clockwise, 180° or −90° (counter-clockwise), measured from the image as built. Everything turns with it, including the check LED, the corner shown at power-up and the IP scroll, and the change shows at once.
 

@@ -92,9 +92,12 @@ void indicationDefault(uint8_t kind, Indication& out) {
   } else if (kind == IND_ALARM) {                   // a bell, its rays blinking
     out.blink = true;
     for (uint8_t r = 0; r < 8; r++) { out.on[r] = BELL[r] | BELL_RAYS[r]; out.off[r] = BELL[r]; }
-  } else {                                          // an exclamation mark, flashing
+  } else if (kind == IND_DOWN) {                    // an exclamation mark, flashing
     out.blink = true;
     memcpy(out.on, EXCLAMATION, 8);
+  } else {                                          // start-up: a square on the outermost LEDs, steady
+    out.on[0] = out.on[7] = 0xFF;
+    for (uint8_t r = 1; r < 7; r++) out.on[r] = 0x81;
   }
 }
 

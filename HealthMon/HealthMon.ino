@@ -4,12 +4,12 @@
 //   every device answers OK                -> small smiley, steady
 //   some device answers ALARM, none down   -> bell, steady, with rays around it blinking 2 s on / 0.5 s off
 //   some device doesn't answer             -> exclamation mark, flashing 2 s on / 0.5 s off
+//   starting, until the first round of checks ends -> a square on the outermost LEDs, steady
 //   the board lost its Wi-Fi               -> the Wi-Fi symbol struck through, blinking; checks pause and each
 //                                             device keeps its last result (it can't tell them from the lost Wi-Fi)
 // (the defaults: each image, whether it blinks, and the three blink types' timings are set on the settings page)
 //
-// The top-right LED lights (or blinks, cfg.checkLed) while a check runs, and for 0.3 s after it, and during the 3 s
-// start-up window.
+// The top-right LED lights (or blinks, cfg.checkLed) while a check runs, and for 0.3 s after it.
 // The bottom-right LED lights while silenced errors are hidden.
 // Tapping the box (taps.cpp): 1 tap = the devices in error, 2 = the IP address, 3 = silence the current errors.
 // RST: once = show the IP address, twice = setup hotspot, held 10-20 s then once more = factory reset (button.cpp).
@@ -37,6 +37,7 @@ Status   lastStatus[MAX_DEVICES];
 String   lastDetail[MAX_DEVICES];
 uint32_t lastCheckAt = 0;
 static bool     checkedOnce   = false;
+static bool     firstRoundDone = false;  // until then the start-up image shows
 static bool     checking      = false;
 static uint32_t checkLedUntil = 0;
 static bool     ipAfterStart  = false; // RST was pressed once: show the IP address (unless it was a 10-20 s hold)
@@ -70,6 +71,7 @@ static void render() {
   }
   const Indication* ind = nullptr;
   if (preview) ind = &previewInd;
+  else if (!firstRoundDone) ind = &cfg.ind[IND_START];   // starting: no result yet
   else if (overallStatus == ST_OK) ind = &cfg.ind[IND_OK];
   else if (overallStatus == ST_ALARM) ind = &cfg.ind[IND_ALARM];
   else if (overallStatus == ST_DOWN) ind = &cfg.ind[IND_DOWN];
@@ -190,6 +192,7 @@ void runCheck() {
   uint32_t now = millis();
   lastCheckAt = now;
   checkedOnce = true;
+  firstRoundDone = true;
   checkLedUntil = now + CHECK_LED_MS;
   refreshOverall();
 }
@@ -267,8 +270,8 @@ void setup() {
 
   bool asked = presses >= 2;
   bool wantSetup = asked || !saved || cfg.wifiSsid.isEmpty();
-  if (presses == 1) displayGlyph('1');            // press RST again now for the setup hotspot
-  else displayShow(CORNER);                       // the start-up window (and the orientation check)
+  render();                                       // the start-up image, through the start-up window and joining
+                                                  // the Wi-Fi (RST again in the window: the setup hotspot)
   uint32_t t0 = millis();
   while (!wantSetup && millis() - t0 < SETUP_WINDOW_MS) {
     if (flashDown()) wantSetup = asked = true;
@@ -276,7 +279,6 @@ void setup() {
     delay(10);
   }
   rstWindowOver();
-  displayShow(CORNER);
   buttonBegin();                                  // short Flash presses from now on show the IP address
   tapApply();                                     // and taps on the box work
   if (wantSetup) portalRun(asked ? PORTAL_ASKED : PORTAL_NO_WIFI);   // never returns

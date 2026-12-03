@@ -29,7 +29,7 @@ const char* wiringName(uint8_t w);
 // How the display shows each overall result (HealthMon.ino), set on the settings page.
 const uint8_t BLINK_TYPES = 3;
 struct BlinkType { uint16_t onMs, offMs; };      // 100-10000 ms each
-enum IndKind : uint8_t { IND_OK, IND_ALARM, IND_DOWN, IND_COUNT };
+enum IndKind : uint8_t { IND_OK, IND_ALARM, IND_DOWN, IND_START, IND_COUNT };   // IND_START: from power-up to the first checks
 struct Indication {
   bool    blink = false;
   uint8_t type = 0;                     // which blink type, 0-2 (shown as 1-3)
@@ -61,7 +61,7 @@ struct Settings {
   uint8_t  wiring = WIRING_SOLDERED;
   String   webSalt, webHash;            // the settings page's password; no hash = none yet (the first sign-in sets one)
   BlinkType blinks[BLINK_TYPES] = {{2000, 500}, {500, 500}, {200, 800}};
-  Indication ind[IND_COUNT];            // all good, alarm, error (down): set by settingsDefaults
+  Indication ind[IND_COUNT];            // all good, alarm, error (down), start-up: set by settingsDefaults
   uint8_t  checkLed = 1;                // the top-right LED while a check runs: 0 = off, 1 = lit, 2-4 = blink type 1-3
   bool     tapOn = true;                // a tap sensor is fitted (taps.cpp)
   uint16_t tapMin = 1;                  // a knock counts as a tap from this many changes on DO (its strength), 1-500
