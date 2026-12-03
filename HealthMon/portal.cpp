@@ -273,6 +273,8 @@ static String stateJson() {
   j += tlsStackSize();
   j += F(",\"heap\":");
   j += ESP.getFreeHeap();
+  j += F(",\"heapMax\":");
+  j += ESP.getMaxFreeBlockSize();
   j += F(",\"time\":");
   j += js(localTimeText());
   j += F(",\"wiring\":");
@@ -918,7 +920,7 @@ void webPoll() {
     pendingTest = false;
     displayTest();
   }
-  if (pendingRestart && now - pendingAt > 1000) { historyFlush(); ESP.restart(); }
+  if (pendingRestart && now - pendingAt > 1000) restartPlanned();
   if (pendingFactory && now - pendingAt > 1000) factoryReset();
   busy = false;
 }

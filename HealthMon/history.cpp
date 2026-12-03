@@ -6,13 +6,16 @@
 //   worst  2 = alarm, 3 = down (the Status values), the worst seen during the failure
 // A failure starts when a device that was OK (or not yet checked) is confirmed in alarm or down, and ends when it is
 // OK again; alarm <-> down in between is the same failure. At start-up every line still failing becomes "reset": the
-// board can't know what happened while it was off. Kept: the last 50, and of those only the ones from the last 7 days.
+// board can't know what happened while it was off. Except after a planned restart (restartPlanned: the Restart button,
+// a setting that needs one, an update): a note in the RTC memory lists the failures under way, and those carry on
+// (the next check ends them or not). Kept: the last 50, and of those only the ones from the last 7 days.
 //
 // Uptime (/uptime.bin): the time between two checks of a device counts as up when the earlier check found it answering
 // (OK or alarm), down when it found it down. Gaps longer than CAP_SECS (the board off, the setup hotspot) count as
 // neither. Each device has 168 hourly slots (the last 7 days) and 30 daily ones (the last 30 days). The hour under way
 // is in RAM and goes to the flash every 10 minutes and when the hour ends; a finished hour is then added to its day.
 #include <LittleFS.h>
+#include <user_interface.h>
 #include <time.h>
 #include <functional>
 #include "app.h"
@@ -274,12 +277,67 @@ static void upNoteCheck(uint8_t i, Status before, time_t now) {
   lastAt[i] = now;
 }
 
+// ================================================================ planned restarts
+// In 4-byte blocks of the RTC user memory (it survives a restart, not a power cut). 0-31: the boot loader's; 32-57:
+// the sign-ins (portal.cpp); 64-71: the RST note (button.cpp).
+static const uint32_t PLAN_BLOCK = 80;
+static const uint32_t PLAN_MAGIC = 0x484D5031;   // "HMP1"
+struct PlanNote {
+  uint32_t magic;
+  uint32_t start[MAX_DEVICES];                   // each slot's failure under way (its line's start); 0 = none
+  uint32_t key[MAX_DEVICES];
+  uint32_t check;
+};
+
+static uint32_t planCheck(const PlanNote& p) {
+  uint32_t h = 0x9E3779B9u ^ p.magic;
+  for (uint8_t i = 0; i < MAX_DEVICES; i++) h = (h ^ p.start[i]) * 16777619u ^ p.key[i];
+  return h;
+}
+
+void restartPlanned() {
+  historyFlush();
+  PlanNote p = {};
+  p.magic = PLAN_MAGIC;
+  for (uint8_t i = 0; i < MAX_DEVICES; i++)
+    if (open_[i].worst && open_[i].written) { p.start[i] = open_[i].start; p.key[i] = open_[i].key; }
+  p.check = planCheck(p);
+  ESP.rtcUserMemoryWrite(PLAN_BLOCK, (uint32_t*)&p, sizeof(p));
+  delay(100);                                    // the serial port's last words
+  ESP.restart();
+  while (true) delay(100);
+}
+
+// The note, if the board is starting from a planned restart; it is used once.
+static bool takePlanNote(PlanNote& p) {
+  bool ok = ESP.rtcUserMemoryRead(PLAN_BLOCK, (uint32_t*)&p, sizeof(p)) && p.magic == PLAN_MAGIC && p.check == planCheck(p);
+  uint32_t zero[sizeof(PlanNote) / 4] = {0};
+  ESP.rtcUserMemoryWrite(PLAN_BLOCK, zero, sizeof(zero));
+  return ok && ESP.getResetInfoPtr()->reason == REASON_SOFT_RESTART;   // not a crash or a power cut since
+}
+
 // ================================================================ the rest of the firmware calls these
 void historyBegin() {
-  // The board just started: no failure can still be known to be going on.
-  rewriteEvents([](String& l) {
+  // The board just started: no failure can still be known to be going on, unless it restarted on purpose a moment
+  // ago and noted which ones were (those carry on).
+  PlanNote p;
+  bool planned = takePlanNote(p);
+  if (planned) Serial.println(F("history: planned restart, failures under way carry on"));
+  rewriteEvents([&](String& l) {
     uint32_t s, e; uint8_t w; String n;
-    if (parseEvent(l, s, e, w, &n) && e == 0) l = eventLine(s, END_RESET, w, n);
+    if (!parseEvent(l, s, e, w, &n) || e != 0) return;
+    for (uint8_t i = 0; planned && i < MAX_DEVICES; i++) {
+      if (p.start[i] != s || !p.key[i]) continue;
+      Open& o = open_[i];
+      o.worst = w;
+      o.written = true;
+      o.start = s;
+      o.startMs = millis();
+      o.key = p.key[i];
+      o.name = n;
+      return;
+    }
+    l = eventLine(s, END_RESET, w, n);
   }, String());
 }
 

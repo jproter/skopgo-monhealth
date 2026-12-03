@@ -591,7 +591,7 @@ updates(){const u=S.updates;$('#uFw').textContent=S.fw;$('#uLast').textContent='
  $('#uHour').innerHTML=[...Array(24)].map((_,h)=>`<option value="${h}"${h==u.hour?' selected':''}>${String(h).padStart(2,'0')}:00</option>`).join('');
  $('#uTz').innerHTML=S.tzs.map(t=>`<option value="${H(t.posix)}"${t.posix===u.tz?' selected':''}>${H(t.label)}</option>`).join('')},
 access(){['#pCur','#pNew','#pAgain'].forEach(s=>$(s).value='')},
-system(){const kv=[['Firmware',S.fw],['Board ID',S.tag],['Mode',S.mode==='hotspot'?'Setup hotspot':'Monitoring'],['Running for',upFor(S.uptime)],['Last restart',S.reset],['HTTPS stack peak',S.tlsPeak?S.tlsPeak+' of '+S.tlsSize+' bytes':'No HTTPS yet'],['Free memory',Math.round(S.heap/1024)+' KB'],['Local time',S.time],['Wi-Fi',S.wifi.connected?S.wifi.ssid+' ('+S.wifi.ip+')':'Not connected'],['Hotspot',S.ap.ssid]];
+system(){const kv=[['Firmware',S.fw],['Board ID',S.tag],['Mode',S.mode==='hotspot'?'Setup hotspot':'Monitoring'],['Running for',upFor(S.uptime)],['Last restart',S.reset],['HTTPS stack peak',S.tlsPeak?S.tlsPeak+' of '+S.tlsSize+' bytes':'No HTTPS yet'],['Free memory',Math.round(S.heap/1024)+' KB'+(S.heapMax!=null?', largest block '+Math.round(S.heapMax/1024)+' KB':'')],['Local time',S.time],['Wi-Fi',S.wifi.connected?S.wifi.ssid+' ('+S.wifi.ip+')':'Not connected'],['Hotspot',S.ap.ssid]];
  $('#sysKv').innerHTML=kv.map(([k,v])=>`<div><span>${k}</span><span>${H(v)}</span></div>`).join('');$('#sWiring').value=S.wiring;guide()}};
 
 function devRow(d){const e=document.createElement('div');e.className='dev';

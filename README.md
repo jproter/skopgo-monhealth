@@ -62,7 +62,8 @@ They're in `settingsDefaults()` in `HealthMon/settings.cpp`.
 The Status page shows, for each device, how much of the time it answered (OK or alarm) over the last 24 hours, 7 days and 30 days, and a log of recent failures:
 
 - **A failure** starts when a device that was OK is confirmed in alarm or offline (after the retries above; it's dated from the first failed try), and ends when it's OK again. Alarm and offline in between are one failure, shown as the worse of the two.
-- **Resolved** is when it was OK again, *Still failing* while it lasts, or **Reset** when the board restarted (an update, RST, a power cut, a crash) while the device was still failing: at start-up every failure still open is closed as *Reset*.
+- **Resolved** is when it was OK again, *Still failing* while it lasts, or **Reset** when the board restarted unexpectedly (RST, a power cut, a crash, the setup hotspot) while the device was still failing: at start-up every failure still open is closed as *Reset*.
+- A **planned restart** doesn't do that: **Restart** on the page or in the serial menu, a setting that needs a restart (Wi-Fi, wiring), and installing an update. Before restarting, the board notes the failures under way in its RTC memory (kept through a restart, cleared by a power cut), and after it they carry on as *Still failing* until a check finds the device OK again. If the board crashes or loses power instead, the note is ignored and those failures become *Reset* as usual.
 - Kept: the last 50 failures, and of those only the ones from the past 7 days.
 - **Uptime** is measured from the board's own checks: the time between two checks counts as up when the earlier one found the device answering. While the board is off, or in the setup hotspot for long, nothing counts. The hour under way is saved every 10 minutes and before a planned restart, so a power cut loses at most 10 minutes of it. Changing a device's URL starts its uptime again.
 
@@ -315,8 +316,10 @@ Passwords show as `*` while you type them.
 Devices update from the releases of this repository (`jproter/skopgo-monhealth`). Once a day, at the chosen hour (default 03:00, New York time), each device:
 
 1. reads the latest release tag;
-2. downloads its `HealthMon.bin` if the tag is newer than its own version;
-3. flashes it and restarts.
+2. downloads that release's firmware if the tag is newer than its own version;
+3. flashes it and restarts (a planned restart: failures under way stay open in the log).
+
+Every release is published twice by the workflow: as `HealthMon.bin` on the release, and as `HealthMon-vX.Y.Z.bin` on the **`firmware` branch**. Boards on 3.2.2 or later download from the branch, through `api.github.com`. The reason is memory. An HTTPS connection needs a receive buffer as large as the biggest TLS record the server sends: 16 KB, unless the server agrees to smaller ones. After a few hours of running, the board's ~28 KB of free memory no longer holds 17 KB in one piece, and the check or the install failed with *Unable to allocate memory for SSL structures and buffers*. github.com and api.github.com agree to 2 KB records; GitHub's release file host does not. So every update connection now uses a 4 KB buffer (about 5 KB in all). A release that isn't on the branch (older than 3.0.0) still comes from the release file host, which needs the full buffer and may fail on a board that has been running for long: restart it and install right away. The **System** page shows the free memory and its largest block.
 
 The same `HealthMon.bin` runs on the D1 mini and the NodeMCU: both have 4 MB of flash and the same pins. Each board's wiring comes from its settings.
 
@@ -324,7 +327,9 @@ The same `HealthMon.bin` runs on the D1 mini and the NodeMCU: both have 4 MB of 
 
 Up to 3.2.0, an install (and *Update now*) could also stop at **Wrong HTTP Code** once the board had been running for a while. github.com answers with about 6 KB of headers, one line of them over 4 KB, and the HTTP library read each line whole and copied it: with the HTTPS connection open, more memory in one piece than was left. The redirect's address was lost and the install stopped at GitHub's 302. From 3.2.1, github.com's answers are read a byte at a time, keeping only the status and the address.
 
-When an install fails, the message says which step: GitHub's answer for the release file (`GitHub answered HTTP …`), or the download from GitHub's file host (`failed at the file host: …`), with the free memory at that moment.
+When a check or an install fails, the message says which step (GitHub's answer, the download, or flashing the file) and ends with the free memory and its largest block at that moment.
+
+A board on 3.2.1 or earlier still downloads with the full 16 KB buffer. If its update fails with the memory message, restart it (**System → Restart**) and install as soon as it's back: right after a restart the memory is still in one piece.
 
 ### By hand: picking a version, or going back
 

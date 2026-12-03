@@ -150,6 +150,7 @@ void historyNoteCheck(uint8_t i, Status before, Status now, uint32_t startedMs);
 void historyIdle(uint8_t i);           // device i isn't checked (switched off or removed)
 void historyPoll();                    // call often: starts once the time is known, saves the uptime every 10 min
 void historyFlush();                   // before a planned restart: saves the hour under way
+[[noreturn]] void restartPlanned();     // a restart on purpose: failures under way are not marked "reset"
 void historyClear();                   // factory reset
 void historyJson(const std::function<void(const String&)>& out);   // the log and the uptime, for the settings page
 

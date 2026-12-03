@@ -1,5 +1,7 @@
 # Builds the firmware. On a tag vX.Y.Z (matching FW_VERSION in HealthMon/version.h) it publishes a release with
-# HealthMon.bin, which the devices download for their updates.
+# HealthMon.bin, and puts the same file on the "firmware" branch as HealthMon-vX.Y.Z.bin: the boards download it from
+# there, through api.github.com, which (unlike GitHub's release file host) sends it in small TLS records that fit
+# the board's memory (HealthMon/updater.cpp).
 name: Firmware
 
 on:
@@ -55,3 +57,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" HealthMon.bin --title "$GITHUB_REF_NAME" --generate-notes
+
+      - name: Put the file on the firmware branch
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git fetch --depth 1 origin firmware; then
+            git worktree add -B firmware fw FETCH_HEAD
+          else
+            git worktree add --orphan -b firmware fw
+          fi
+          cp HealthMon.bin "fw/HealthMon-$GITHUB_REF_NAME.bin"
+          cd fw
+          git add "HealthMon-$GITHUB_REF_NAME.bin"
+          git commit -m "Firmware $GITHUB_REF_NAME"
+          git push origin firmware
