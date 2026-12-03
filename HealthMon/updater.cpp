@@ -60,25 +60,79 @@ int compareVersions(String a, String b) {
   return 0;
 }
 
-static bool latestTag(String& tag, String& err) {
+// ---------------------------------------------------------------- github.com's redirects
+// github.com answers with about 6 KB of headers, one of them (Content-Security-Policy) over 4 KB long. HTTPClient
+// reads each header line whole into a String and copies it again, which needs 8 KB and more in one piece while the
+// TLS connection already holds most of the memory: after some hours of running that failed, the redirect's address
+// was lost, and an update stopped at GitHub's 302 ("Wrong HTTP Code"). So github.com's answers are read here a byte at
+// a time, and only the status code and the Location header are kept.
+static int nextByte(WiFiClient& c, uint32_t deadline) {
+  while (!c.available()) {
+    if (!c.connected() || (int32_t)(millis() - deadline) > 0) return -1;
+    delay(1);
+  }
+  return c.read();
+}
+
+// GET https://github.com<path> without following it. Returns the HTTP code (0: no answer, err says why);
+// location: where it points to (up to 2000 characters).
+static int githubRedirect(const String& path, String& location, String& err) {
+  location = "";
+  location.reserve(1100);                        // taken now, before the connection: a signed file address is ~900
   QuietTls client;
-  HTTPClient http;
-  http.setTimeout(10000);
-  http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
-  http.setUserAgent("skopgo-monhealth/" FW_VERSION);
-  if (!http.begin(client, "https://github.com/" UPDATE_REPO "/releases/latest")) {
-    err = "could not start the request";
-    return false;
+  client.setTimeout(10000);
+  if (!client.connect("github.com", 443)) {
+    char e[64] = "";
+    int n = client.getLastSSLError(e, sizeof(e));
+    err = String(F("could not connect to GitHub")) + (n ? String(F(" (")) + e + ")" : String());
+    return 0;
   }
-  const char* keys[] = {"Location"};
-  http.collectHeaders(keys, 1);
-  int code = http.GET();
-  String location = http.header("Location");
-  http.end();
-  if (code <= 0) {
-    err = String(F("GitHub did not answer (")) + HTTPClient::errorToString(code) + ")";
-    return false;
+  client.print(String(F("GET ")) + path + F(" HTTP/1.1\r\nHost: github.com\r\nUser-Agent: skopgo-monhealth/" FW_VERSION
+                                             "\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"));
+  uint32_t deadline = millis() + 15000;
+  int code = 0;
+  // Status line: "HTTP/1.1 302 Found"
+  char line[40];
+  uint8_t n = 0;
+  int ch;
+  while ((ch = nextByte(client, deadline)) >= 0 && ch != '\n') if (n < sizeof(line) - 1) line[n++] = ch;
+  line[n] = 0;
+  if (ch < 0 || strncmp(line, "HTTP/1.", 7) || n < 12) {
+    err = F("GitHub did not answer");
+    client.stop();
+    return 0;
   }
+  code = atoi(line + 9);
+  // Headers: the name up to ':' (the start of it is enough to tell Location), then the value or nothing of it.
+  while (true) {
+    char name[12];
+    uint8_t k = 0;
+    bool colon = false;
+    while ((ch = nextByte(client, deadline)) >= 0 && ch != '\n') {
+      if (ch == ':') { colon = true; break; }
+      if (k < sizeof(name) - 1 && ch != '\r') name[k++] = ch;
+    }
+    if (ch < 0) break;
+    name[k] = 0;
+    if (!colon) {
+      if (k == 0) break;                         // the empty line: the headers are over
+      continue;
+    }
+    bool isLocation = !strcasecmp(name, "location");
+    while ((ch = nextByte(client, deadline)) >= 0 && ch != '\n') {
+      if (isLocation && ch != '\r' && location.length() < 2000) location += (char)ch;
+    }
+    if (ch < 0) break;
+  }
+  client.stop();
+  location.trim();
+  return code;
+}
+
+static bool latestTag(String& tag, String& err) {
+  String location;
+  int code = githubRedirect(F("/" UPDATE_REPO "/releases/latest"), location, err);
+  if (code <= 0) return false;
   int at = location.lastIndexOf("/tag/");
   if ((code != 301 && code != 302) || at < 0) {
     err = String(F("no release found (HTTP ")) + String(code) + ")";
@@ -225,26 +279,13 @@ static bool validTag(const String& tag) {
 // characters). It is looked up here, on a connection of its own, so a failure says which step went wrong and how; the
 // download then starts straight at the file host.
 static String fileAddress(const String& tag, String& err) {
-  String url = "https://github.com/" UPDATE_REPO "/releases/download/" + tag + "/" UPDATE_ASSET;
-  QuietTls client;
-  HTTPClient http;
-  http.setTimeout(10000);
-  http.setReuse(false);
-  http.setFollowRedirects(HTTPC_DISABLE_FOLLOW_REDIRECTS);
-  http.setUserAgent("skopgo-monhealth/" FW_VERSION);
-  if (!http.begin(client, url)) { err = F("could not start the request"); return String(); }
-  const char* keys[] = {"Location"};
-  http.collectHeaders(keys, 1);
-  int code = http.GET();
-  String location = http.header("Location");
-  http.end();
-  if (code == 200) return url;                   // served from github.com itself
+  String location;
+  int code = githubRedirect(String(F("/" UPDATE_REPO "/releases/download/")) + tag + "/" UPDATE_ASSET, location, err);
   if ((code == 301 || code == 302 || code == 307 || code == 308) && location.startsWith("https://")) return location;
-  if (code <= 0) err = String(F("GitHub did not answer (")) + HTTPClient::errorToString(code) + ")";
-  else if (code == 404) err = String(F("GitHub has no ")) + UPDATE_ASSET + F(" in ") + tag + F(" (HTTP 404)");
+  if (code == 404) err = String(F("GitHub has no ")) + UPDATE_ASSET + F(" in ") + tag + F(" (HTTP 404)");
   else if (code >= 300 && code < 400) err = String(F("GitHub's redirect (HTTP ")) + code + F(") came without an address");
-  else err = String(F("GitHub answered HTTP ")) + code;
-  return String();
+  else if (code > 0) err = String(F("GitHub answered HTTP ")) + code;
+  return String();                               // (code 0: githubRedirect said why in err)
 }
 
 String updateTo(const String& tag) {

@@ -322,6 +322,8 @@ The same `HealthMon.bin` runs on the D1 mini and the NodeMCU: both have 4 MB of 
 
 **Boards on 2.0.0 to 3.1.0 can't install an update by themselves**: they restart on their old version, or crash during the download. The RST button's note in the RTC memory sat where the boot loader keeps its "copy the new firmware" instruction, and its 0.2 s timer overwrote that instruction between the download and the restart; the display's timer also ran while the new firmware was written to flash. 3.1.1 moves the note and pauses every timer and interrupt of its own while an update installs. Such a board needs 3.1.1 or later flashed by USB once (see *Building and flashing by USB*); after that, updates install from GitHub.
 
+Up to 3.2.0, an install (and *Update now*) could also stop at **Wrong HTTP Code** once the board had been running for a while. github.com answers with about 6 KB of headers, one line of them over 4 KB, and the HTTP library read each line whole and copied it: with the HTTPS connection open, more memory in one piece than was left. The redirect's address was lost and the install stopped at GitHub's 302. From 3.2.1, github.com's answers are read a byte at a time, keeping only the status and the address.
+
 When an install fails, the message says which step: GitHub's answer for the release file (`GitHub answered HTTP …`), or the download from GitHub's file host (`failed at the file host: …`), with the free memory at that moment.
 
 ### By hand: picking a version, or going back
